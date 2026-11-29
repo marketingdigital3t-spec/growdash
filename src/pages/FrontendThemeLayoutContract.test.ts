@@ -129,10 +129,16 @@ describe("frontend theme and responsive contracts", () => {
 
   it("keeps the premium layer on glass, luminous borders and reduced motion", () => {
     expect(premiumStyles).toContain("backdrop-filter: blur(14px) saturate(135%)");
-    expect(premiumStyles).toContain("--purple-glow-color: 16, 185, 129");
+    // O glow deixou de ser um literal fixo: ele deriva do acento da fase
+    // ativa, para que Terra, Órbita e Galáxia tenham o mesmo brilho na
+    // cor delas.
+    expect(premiumStyles).toContain("--purple-glow-color: var(--palette-accent-rgb)");
     expect(premiumStyles).toContain("@media (prefers-reduced-motion: reduce)");
     expect(premiumStyles).toContain("animation-duration: 0.01ms !important");
-    expect(premiumStyles).toContain("@keyframes gd-neon-flash");
+    // O flash é escopado por fase (Órbita e Galáxia). O keyframe legado
+    // `gd-neon-flash` animava cards, botões e a sidebar também em Terra.
+    expect(premiumStyles).toContain("@keyframes phase-flash-orbita");
+    expect(premiumStyles).toContain("@keyframes phase-flash-galaxia");
   });
 
   it("keeps the platform theme as the single source of truth for the visual contract", () => {

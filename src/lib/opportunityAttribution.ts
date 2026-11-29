@@ -1,7 +1,9 @@
 import type { InsightRow } from "@/hooks/useInsights";
 import type { RDDeal } from "@/hooks/useRDDeals";
 import { dedupeRDDeals } from "@/hooks/useRDDealsForPeriod";
-import { resolveLeadAttribution, type AttributionMatchMethod, type AttributionGranularity, type AttributionCoverage } from "@/lib/leadAttributionResolver";
+import { resolveRDDealAttribution } from "@/lib/rdDealAttribution";
+import { isRDOpportunityProfileDeal } from "@/lib/rdDealStage";
+import type { AttributionMatchMethod, AttributionGranularity, AttributionCoverage } from "@/lib/leadAttributionResolver";
 
 export type OpportunityAttributionStatus = "ad" | "adset" | "campaign" | "unmatched";
 
@@ -20,8 +22,8 @@ export interface OpportunityAttributionRow {
 }
 
 export function attributeRDOpportunity(deal: RDDeal, insights: InsightRow[]): OpportunityAttributionRow {
-  const resolved = resolveLeadAttribution(deal, insights);
-  const status: OpportunityAttributionStatus = !resolved.campaignId ? "unmatched"
+  const resolved = resolveRDDealAttribution(deal, insights);
+  const status: OpportunityAttributionStatus = resolved.matchMethod === "sem_vinculo" ? "unmatched"
     : resolved.granularity === "anuncio" ? "ad"
       : resolved.granularity === "conjunto" ? "adset" : "campaign";
   return {
@@ -40,6 +42,6 @@ export function attributeRDOpportunity(deal: RDDeal, insights: InsightRow[]): Op
 }
 
 export function attributeRDOpportunities(deals: RDDeal[], insights: InsightRow[]) {
-  return dedupeRDDeals(deals.filter((deal) => deal.stage_bucket === "opportunity"))
+  return dedupeRDDeals(deals.filter((deal) => isRDOpportunityProfileDeal(deal)))
     .map((deal) => attributeRDOpportunity(deal, insights));
 }

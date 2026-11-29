@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.97.0";
 import { secretsMatch } from "../_shared/secretsMatch.ts";
+import { buildTouchDeleteScope, matchCampaignId } from "./logic.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -155,13 +156,19 @@ Deno.serve(async (req) => {
       query = query.in("ad_account_id", allowedAccountIds);
     }
 
-    const { data: deals, error } = await query.limit(5000);
-    if (error) throw error;
+    const pageSize = 1000;
+    const deals: any[] = [];
+    for (let from = 0; ; from += pageSize) {
+      const { data: page, error } = await query.range(from, from + pageSize - 1);
+      if (error) throw error;
+      deals.push(...(page ?? []));
+      if (!page || page.length < pageSize) break;
+    }
 
     let totalTouches = 0;
     let dealsProcessed = 0;
 
-    const accountIds = Array.from(new Set((deals ?? []).map((d) => d.ad_account_id)));
+    const accountIds = Array.from(new Set(deals.map((d) => d.ad_account_id)));
     const campaignsByAccount = new Map<string, { id: string; name: string }[]>();
     for (const acc of accountIds) {
       const { data: cs } = await supabase.from("campaigns").select("id, name").eq("ad_account_id", acc);
@@ -173,14 +180,6 @@ Deno.serve(async (req) => {
       if (touches.length === 0) continue;
 
       const camps = campaignsByAccount.get(deal.ad_account_id) ?? [];
-      const matchCampaign = (utm: string | null) => {
-        if (!utm) return null;
-        const n = normalize(utm);
-        const exact = camps.find((c) => normalize(c.name) === n);
-        if (exact) return exact.id;
-        const partial = camps.find((c) => normalize(c.name).includes(n) || n.includes(normalize(c.name)));
-        return partial?.id ?? null;
-      };
 
       const rows = touches.map((t, idx) => ({
         rd_deal_id: deal.rd_deal_id,
@@ -192,14 +191,20 @@ Deno.serve(async (req) => {
         utm_campaign: t.utm_campaign,
         utm_content: t.utm_content,
         utm_term: t.utm_term,
-        matched_campaign_id: matchCampaign(t.utm_campaign),
+        matched_campaign_id: matchCampaignId(camps, t.utm_campaign),
         touch_order: idx + 1,
         is_first: idx === 0,
         is_last: idx === touches.length - 1,
         source: t.source,
       }));
 
-      await supabase.from("rd_deal_touches").delete().eq("rd_deal_id", deal.rd_deal_id);
+      const deleteScope = buildTouchDeleteScope({
+        rdDealId: deal.rd_deal_id,
+        adAccountId: deal.ad_account_id,
+      });
+      await supabase.from("rd_deal_touches").delete()
+        .eq("rd_deal_id", deleteScope.rd_deal_id)
+        .eq("ad_account_id", deleteScope.ad_account_id);
       const { error: insErr } = await supabase.from("rd_deal_touches").insert(rows);
       if (insErr) {
         console.error("Insert error for deal", deal.rd_deal_id, insErr.message);

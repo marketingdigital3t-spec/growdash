@@ -20,6 +20,25 @@ interface TouchJoin {
   touch_at: string;
 }
 
+interface DealAttributionFields {
+  rd_deal_id: string;
+  rd_connection_id?: string | null;
+  ad_account_id: string | null;
+  amount_total: number | null;
+  closed_at: string | null;
+  meta_campaign_id?: string | null;
+  meta_adset_id?: string | null;
+  meta_ad_id?: string | null;
+  meta_campaign_name?: string | null;
+  meta_adset_name?: string | null;
+  meta_ad_name?: string | null;
+  utm_campaign?: string | null;
+}
+
+export function attributionDealIdentity(deal: Pick<DealAttributionFields, "rd_connection_id" | "ad_account_id" | "rd_deal_id">) {
+  return `${deal.rd_connection_id || deal.ad_account_id || "legacy"}:${deal.rd_deal_id}`;
+}
+
 /**
  * Carrega toques dos deals "ganhos" no período e calcula crédito por campanha
  * usando 3 modelos: first-touch, last-touch e linear.
@@ -33,19 +52,27 @@ export function useAttribution(model: AttributionModel = "last") {
       // 1) Buscar deals ganhos no período (e na conta, se filtrado)
       let dealsQ = supabase
         .from("rd_deals")
-        .select("rd_deal_id, ad_account_id, amount_total, closed_at, win")
+        .select("rd_deal_id, rd_connection_id, ad_account_id, amount_total, closed_at, meta_campaign_id, meta_adset_id, meta_ad_id, meta_campaign_name, meta_adset_name, meta_ad_name, utm_campaign")
         .eq("win", true)
         .gte("closed_at", startDate.toISOString())
         .lte("closed_at", endOfDay(endDate).toISOString());
       if (adAccountId) dealsQ = dealsQ.eq("ad_account_id", adAccountId);
 
-      const { data: deals, error: dealsErr } = await dealsQ.limit(5000);
-      if (dealsErr) throw dealsErr;
-      if (!deals || deals.length === 0) return [] as AttributionRow[];
+      const PAGE = 1000;
+      const allDeals: DealAttributionFields[] = [];
+      for (let page = 0; ; page += 1) {
+        const { data, error } = await dealsQ.range(page * PAGE, page * PAGE + PAGE - 1);
+        if (error) throw error;
+        const batch = (data ?? []) as DealAttributionFields[];
+        allDeals.push(...batch);
+        if (batch.length < PAGE) break;
+      }
+      const deals = Array.from(new Map(allDeals.map((deal) => [attributionDealIdentity(deal), deal])).values());
+      if (deals.length === 0) return [] as AttributionRow[];
 
       const dealIds = deals.map((d) => d.rd_deal_id);
       const dealValue = new Map<string, number>();
-      deals.forEach((d) => dealValue.set(d.rd_deal_id, Number(d.amount_total) || 0));
+      deals.forEach((d) => dealValue.set(attributionDealIdentity(d), Number(d.amount_total) || 0));
 
       // 2) Buscar toques desses deals
       const { data: touches, error: tErr } = await supabase
@@ -61,6 +88,9 @@ export function useAttribution(model: AttributionModel = "last") {
         if (!byDeal.has(t.rd_deal_id)) byDeal.set(t.rd_deal_id, []);
         byDeal.get(t.rd_deal_id)!.push(t as TouchJoin);
       });
+      deals.forEach((deal) => {
+        if (!byDeal.has(deal.rd_deal_id)) byDeal.set(deal.rd_deal_id, []);
+      });
 
       // 4) Calcular crédito por campanha
       const credit = new Map<string, AttributionRow>();
@@ -70,8 +100,16 @@ export function useAttribution(model: AttributionModel = "last") {
         t.utm_campaign ?? (t.matched_campaign_id ? "(campanha)" : "(sem utm)");
 
       for (const [dealId, ts] of byDeal.entries()) {
-        if (ts.length === 0) continue;
-        const value = dealValue.get(dealId) ?? 0;
+        const deal = deals.find((candidate) => candidate.rd_deal_id === dealId);
+        const value = dealValue.get(deal ? attributionDealIdentity(deal) : dealId) ?? 0;
+        if (ts.length === 0) {
+          const key = "__sem_vinculo__";
+          const row = credit.get(key) ?? { campaign_id: null, campaign_label: "(sem vínculo)", sales_credit: 0, revenue_credit: 0 };
+          row.sales_credit += 1;
+          row.revenue_credit += value;
+          credit.set(key, row);
+          continue;
+        }
 
         let selected: TouchJoin[];
         let weight: number;

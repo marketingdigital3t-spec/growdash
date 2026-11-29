@@ -29,6 +29,24 @@ describe("opportunity attribution", () => {
     expect(row.campaignId).toBeNull();
   });
 
+  it("includes a won client deal in the opportunity/buyer table", () => {
+    const rows = attributeRDOpportunities([
+      deal({ rd_deal_id: "deal-client", stage_bucket: "client", win: true, rd_stage_name: "Venda Realizada" }),
+    ], [insight()]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].deal.rd_deal_id).toBe("deal-client");
+  });
+
+  it("reports a name match as attributed even without a campaign id", () => {
+    const row = attributeRDOpportunity(
+      deal({ utm_id: null, utm_term: null, utm_content: null, utm_campaign: null, campaign: "Campanha 1" }),
+      [insight({ campaign_id: null })],
+    );
+    expect(row.matchMethod).toBe("nome");
+    expect(row.status).toBe("campaign");
+    expect(row.coverage).toBe("parcial");
+  });
+
   it("keeps only the strict opportunity stage", () => {
     const rows = attributeRDOpportunities([deal(), deal({ rd_deal_id: "deal-2", stage_bucket: "sql" })], [insight()]);
     expect(rows).toHaveLength(1);
