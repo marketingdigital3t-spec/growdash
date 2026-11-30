@@ -150,7 +150,7 @@ Deno.serve(async (req) => {
       const fastUF = phoneToUF(fastPhone);
       if (fastUF) {
         await admin.from("rd_deals").update({ lead_state: fastUF }).eq("id", d.id);
-        await admin.from("sales").update({ lead_state: fastUF }).eq("rd_deal_id", d.rd_deal_id).is("lead_state", null);
+        await admin.from("sales").update({ lead_state: fastUF }).eq("rd_connection_id", d.rd_connection_id).eq("rd_deal_id", d.rd_deal_id).eq("user_id", userId).is("lead_state", null);
         enriched++; viaDDD++;
         continue;
       }
@@ -166,7 +166,7 @@ Deno.serve(async (req) => {
           const uf2 = phoneToUF(pickRawPhone(raw));
           if (uf2) {
             await admin.from("rd_deals").update({ lead_state: uf2 }).eq("id", d.id);
-            await admin.from("sales").update({ lead_state: uf2 }).eq("rd_deal_id", d.rd_deal_id).is("lead_state", null);
+            await admin.from("sales").update({ lead_state: uf2 }).eq("rd_connection_id", d.rd_connection_id).eq("rd_deal_id", d.rd_deal_id).eq("user_id", userId).is("lead_state", null);
             enriched++; viaDDD++;
             await sleep(120);
             continue;
@@ -204,7 +204,7 @@ Deno.serve(async (req) => {
         const patch: Record<string, any> = {};
         if (state) patch.lead_state = state;
         if (city) patch.lead_city = city;
-        await admin.from("sales").update(patch).eq("rd_deal_id", d.rd_deal_id).is("lead_state", null);
+        await admin.from("sales").update(patch).eq("rd_connection_id", d.rd_connection_id).eq("rd_deal_id", d.rd_deal_id).eq("user_id", userId).is("lead_state", null);
       }
       enriched++; viaApi++;
       await sleep(120);

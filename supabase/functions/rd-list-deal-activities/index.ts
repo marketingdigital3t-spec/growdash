@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.97.0";
 import { fetchWithTimeout } from "../../../src/lib/syncReliabilityPolicy.ts";
+import { listPagedWithDeadline } from "../../../src/lib/rdActivitiesPagination.ts";
 import { resolveRDConnection } from "../_shared/rdConnection.ts";
 
 const corsHeaders = {
@@ -40,28 +41,35 @@ function normalizeActivity(activity: any, index: number) {
   };
 }
 
-async function listActivities(token: string, dealId: string) {
+async function listActivities(token: string, dealId: string, deadlineAt: number, initialPage: number) {
   const pageSize = 100;
-  const result: any[] = [];
-  let page = 1;
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const url = new URL("https://crm.rdstation.com/api/v1/activities");
-    url.searchParams.set("token", token);
-    url.searchParams.set("deal_id", dealId);
-    url.searchParams.set("page", String(page));
-    url.searchParams.set("page_size", String(pageSize));
-    url.searchParams.set("limit", String(pageSize));
-    const response = await fetchWithTimeout(url, { headers: { Accept: "application/json" } }, 15_000);
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(`RD activities HTTP ${response.status}`);
-    const rows = activityList(payload);
-    result.push(...rows);
-    const meta = payload?.meta || payload?.pagination || payload?.paging || {};
-    const hasMore = meta?.has_more === true || meta?.hasNext === true || Boolean(meta?.next_page);
-    if (!rows.length || (!hasMore && rows.length < pageSize)) break;
-    page += 1;
-  }
-  return result;
+  const paged = await listPagedWithDeadline({
+    deadlineAt,
+    initialPage,
+    maxPages: 100,
+    pageKey: (rows) => rows.map((row: any) => text(row?.id || row?.uuid || row?.activity_id)).join("|") || JSON.stringify(rows),
+    fetchPage: async (page, timeoutMs) => {
+      const url = new URL("https://crm.rdstation.com/api/v1/activities");
+      url.searchParams.set("token", token);
+      url.searchParams.set("deal_id", dealId);
+      url.searchParams.set("page", String(page));
+      url.searchParams.set("page_size", String(pageSize));
+      url.searchParams.set("limit", String(pageSize));
+      const response = await fetchWithTimeout(url, { headers: { Accept: "application/json" } }, timeoutMs);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(`RD activities HTTP ${response.status}`);
+      const rows = activityList(payload);
+      const meta = payload?.meta || payload?.pagination || payload?.paging || {};
+      return {
+        rows,
+        // RD may omit pagination metadata; a full page still indicates that
+        // another page can exist, matching the previous endpoint behavior.
+        hasMore: meta?.has_more === true || meta?.hasNext === true || Boolean(meta?.next_page) || rows.length >= pageSize,
+      };
+    },
+  });
+  if (paged.partial) console.warn("rd-list-deal-activities partial", { nextPage: paged.nextPage, reason: paged.reason });
+  return paged;
 }
 
 Deno.serve(async (req) => {
@@ -91,8 +99,11 @@ Deno.serve(async (req) => {
     const { data: deal, error: dealError } = await admin.from("rd_deals").select("id,rd_deal_id,rd_connection_id,user_id").eq("rd_connection_id", connectionId).eq("rd_deal_id", rdDealId).maybeSingle();
     if (dealError) throw dealError;
     if (!deal) return json({ error: "Negociação não encontrada na conexão RD selecionada" }, 404);
-    const activities = (await listActivities(connection.api_token!, rdDealId)).filter(isNote).map(normalizeActivity);
-    return json({ ok: true, deal_id: deal.id, activities });
+    const deadlineAt = Date.now() + 45_000;
+    const initialPage = Number.isInteger(body?.activities_page) && body.activities_page > 0 ? body.activities_page : 1;
+    const activityPage = await listActivities(connection.api_token!, rdDealId, deadlineAt, initialPage);
+    const activities = activityPage.rows.filter(isNote).map(normalizeActivity);
+    return json({ ok: true, deal_id: deal.id, activities, partial: activityPage.partial, next_page: activityPage.nextPage, partial_reason: activityPage.reason });
   } catch (error) {
     console.error("rd-list-deal-activities", error);
     return json({ error: error instanceof Error ? error.message : "Erro interno" }, 502);
