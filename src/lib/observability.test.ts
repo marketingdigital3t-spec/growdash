@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as mod from "./observability.ts";
 
 describe("observability", () => {
@@ -66,5 +66,33 @@ describe("observability", () => {
     const parsed = JSON.parse(logged[0]);
     expect(parsed.correlation_id).toBeUndefined();
     expect(parsed.level).toBe("info");
+  });
+
+  describe("structuredLog secret redaction", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("redacts nested secrets and sensitive values embedded in strings", () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      mod.structuredLog({
+        level: "info",
+        message: "request completed",
+        context: {
+          headers: { Authorization: "Bearer secret-value", Cookie: "session=cookie-value" },
+          nested: [{ token: "token-value" }],
+          diagnostic: "Authorization: Bearer secret-value; Cookie: cookie-value; token=token-value",
+          quoted: 'token="quoted-token"',
+          callback: "https://example.test/callback?access_token=query-value&ok=1",
+          embeddedUrl: "request URL https://example.test/callback?refresh_token=url-token&ok=1",
+        },
+      });
+
+      const output = String(log.mock.calls[0][0]);
+      expect(output).toContain("[REDACTED]");
+      expect(output).not.toContain("secret-value");
+      expect(output).not.toContain("cookie-value");
+      expect(output).not.toContain("token-value");
+      expect(output).not.toContain("query-value");
+    });
   });
 });

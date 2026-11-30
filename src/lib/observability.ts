@@ -55,6 +55,46 @@ export function withCorrelationHeaders(
  * Monta uma mensagem de log estruturada (JSON) para console das Edge Functions,
  * incluindo correlation ID para correlação entre logs.
  */
+const SENSITIVE_KEY = /^(authorization|cookie|set-cookie|token|access[_-]?token|refresh[_-]?token|secret|password|passwd|api[_-]?key|client[_-]?secret|code|state|signed[_-]?request)$/i;
+const SENSITIVE_QUERY = /^(authorization|cookie|set-cookie|token|access[_-]?token|refresh[_-]?token|secret|password|api[_-]?key|client[_-]?secret|code|state|signed[_-]?request)$/i;
+const SENSITIVE_PAIR = /(["']?(?:authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token|token|secret|password|passwd|api[_-]?key|client[_-]?secret|code|state|signed[_-]?request)["']?\s*[:=]\s*)(["']?)([^"'\s,;&}]+)\2/gi;
+const URL_VALUE = /https?:\/\/[^\s"'<>]+/gi;
+
+function redactUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    for (const key of Array.from(url.searchParams.keys())) {
+      if (SENSITIVE_QUERY.test(key)) url.searchParams.set(key, "[REDACTED]");
+    }
+    return url.toString();
+  } catch {
+    return value;
+  }
+}
+
+function redactString(value: string): string {
+  const output = value
+    .replace(/(authorization\s*:\s*)Bearer\s+[^\s,;]+/gi, "$1[REDACTED]")
+    .replace(/Bearer\s+[^\s,;]+/gi, "Bearer [REDACTED]")
+    .replace(/(authorization\s*:\s*)\[REDACTED\]\s+[^\s,;]+/gi, "$1[REDACTED]")
+    .replace(SENSITIVE_PAIR, "$1$2[REDACTED]$2");
+
+  return output.replace(URL_VALUE, (url) => redactUrl(url));
+}
+
+function redactContext(value: unknown): unknown {
+  if (typeof value === "string") return redactString(value);
+  if (Array.isArray(value)) return value.map(redactContext);
+  if (value && typeof value === "object") {
+    const redacted: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      redacted[key] = SENSITIVE_KEY.test(key) ? "[REDACTED]" : redactContext(item);
+    }
+    return redacted;
+  }
+  return value;
+}
+
 export function structuredLog({
   level,
   message,
@@ -72,6 +112,6 @@ export function structuredLog({
     ts: new Date().toISOString(),
   };
   if (correlationId) entry.correlation_id = correlationId;
-  if (context) entry.context = context;
+  if (context) entry.context = redactContext(context);
   console.log(JSON.stringify(entry));
 }
