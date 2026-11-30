@@ -50,6 +50,48 @@ Status geral: **Fases 1 a 4 concluídas. Correção de código não executada �
 
 > Nota: durante a rodada, `releasePlaceholderGuard.test.ts` falhou uma vez por ler `dist/` desatualizado de um build anterior — e não por defeito do código. Rebuild + reexecução deixou a suíte com a única falha pré-existente.
 
+---
+
+## Rodada 2026-11-30 — Lotes 3, 4 e 5 corrigidos em paralelo
+
+**Execução:** dois workflows em paralelo, ~3h de wall-clock, 4.128.424 tokens de subagentes, 1.711 tool uses, 136 agentes, **0 erros**.
+
+| Workflow | Lote | Achados | Agentes |
+|---|---|---|---|
+| `wo1uhlk8n` | Lote 3 — persistência, idempotência, timeouts | 24 | 48 |
+| `wgzr7bhbi` | Lotes 4 e 5 — sanitização, loop engineering, observabilidade, billing | 29 | 58 |
+
+**Achados corrigidos:** 53 dos 53 dos lotes 3, 4 e 5, cada um com teste de regressão que falhava antes e passa depois.
+
+### Correções de raiz feitas pelo orquestrador
+
+Os subagentes entregaram as correções, mas quatro problemas exigiram interferência do orquestrador — todos corrigidos e verificados:
+
+1. **Migration já aplicada editada (`GRO-JOBS-008`)** — o subagente alterou `20260723030000` e `20260723123000`, que **já estão aplicadas em produção**. Editá-las não muda o cron agendado e viola a `AGENTS.md`. Revertidas e substituídas por `20261130140000_reschedule_daily_incremental_sync_to_0300_utc.sql`, que re-agenda via `cron.unschedule` + `cron.schedule`. O contrato de teste foi reescrito para ler a migration nova e para garantir que as aplicadas não foram tocadas.
+
+2. **Hash de payload não determinístico (`GRO-RD-004`)** — o fallback de idempotência usava `JSON.stringify(payload)`, que depende da ordem de inserção das chaves: o mesmo evento reentregue com as chaves reordenadas virava "evento novo" e o efeito executava duas vezes. O `stableValue`/`stableStringify` que já existia privado em `loopEngineeringContract.ts` foi exportado e aplicado.
+
+3. **Redactor não conectado (`GRO-OBS-001`)** — o `syncErrorRedaction.ts` novo era importado **apenas pelo próprio teste**: a persistência em `sync_execution_runs`, os dois `console.error` e os dois eventos de Sentry continuavam recebendo a mensagem crua. Conectado aos cinco pontos, e o teste passou a exigir a integração real.
+
+4. **Dois contratos contraditórios sobre `.env.example`** — `syncHardeningContract` exigia valor com formato `sb_publishable_`; o novo `envExampleSecurity` exige valores vazios. Resolvido pelo critério mais forte e mais recente (vazio), ajustando o contrato antigo para preservar a intenção real: a variável do front-end é a publicável, nunca uma `sb_secret_`.
+
+### Achados bloqueados por credencial/ambiente (sem correção de código)
+
+| Achado | Motivo | Próximo passo exato |
+|---|---|---|
+| `GRO-SEG-002` | `public.integrations` — RLS e grants não verificáveis sem acesso ao banco ativo | Consultar `information_schema`/`pg_policies`/`grants`; testar SELECT com `anon` e `authenticated` |
+| `GRO-SEG-006` | Rotação do segredo histórico não confirmada em todos os ambientes | Inventário de ambientes; testar rejeição da credencial; revisar logs de autenticação |
+
+### Verificação final da rodada
+
+- `npx vitest run` → **302/302 arquivos, 2012/2012 testes** ✅
+- `npx tsc --noEmit` → limpo ✅
+- `npm run lint` → 0 erros (28 warnings pré-existentes) ✅
+- `npm run build` → ✅
+- `git diff --check` → limpo ✅
+- `npm run loop-engineering:detect` → `status: detected`, 0 achados ✅
+- `supabase db push --linked --dry-run` → 5 migrations pendentes validadas ✅
+
 #### GRO-SEG-001 — service role como credencial de chamada
 
 **Causa:** `rd-reconcile-metrics` usava `SUPABASE_SERVICE_ROLE_KEY` como barreira de autorização (`secretsMatch(bearer, serviceKey)`) e também como `Authorization`/`apikey` na chamada interna ao `rd-sync-deals`. A chave ignora RLS por completo, então todo chamador interno carregava a chave mestra e qualquer log, proxy ou trace que captasse o header entregaria acesso administrativo total ao banco.
