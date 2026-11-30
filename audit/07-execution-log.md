@@ -119,6 +119,25 @@ O achado foi fechado por evidência de três vias independentes:
 
 **Ordem obrigatória ao mesclar:** as migrations (`supabase db push`) rodam **antes** do deploy das Edge Functions e do frontend no CI. O frontend novo já está no ar; se as Edge Functions dependentes das tabelas novas ainda não estiverem publicadas, o CI bloqueia a publicação por não conseguir confirmar o schema (`MIGRATIONS_BLOCKED`), e o frontend novo fica operando contra um banco sem as tabelas. Ao mesclar o PR #21, o CI aplica as migrations e publica as funções — nessa ordem.
 
+### Falha no primeiro deploy das Edge Functions — causa raiz corrigida
+
+O primeiro disparo do CI (run `46510987555`) **aplicou as 5 migrations com sucesso** e falhou no step "Deploy all Edge Functions":
+
+```
+Error: failed to create the graph
+Caused by:
+    Module not found "file:///home/runner/work/growdash/growdash/src/lib/financialAmount"
+        at file:///home/runner/work/growdash/growdash/src/lib/metaBalanceAmount.ts:1:35
+```
+
+**Causa raiz:** import relativo **sem extensão** em um módulo de `src/lib/` alcançado por uma Edge Function. O Vite/vitest aceitam `from "./financialAmount"`, mas o empacotador do Deno (`supabase functions deploy`) não resolve essa forma — e a suíte inteira passava enquanto o bundle quebrava. É a lacuna que o loop engineering não detecta: os testes rodam no Vite, o deploy roda no Deno.
+
+**Correção:** os imports relativos dos módulos compartilhados com as Edge Functions passaram a trazer a extensão `.ts` explícita, como o padrão já consolidado em `supabase/functions/_shared/*.ts`. Afetados: `metaBalanceAmount.ts`, `publicInvoiceAmount.ts`, `invoiceAmount.ts`, `syncExecutionStatus.ts`.
+
+**Regressão prevenida:** `src/lib/edgeFunctionBundleImportsContract.test.ts` percorre todos os imports relativos alcançáveis a partir de cada `index.ts` de Edge Function e exige que resolvam para um arquivo existente. Falha com o código anterior e passa com a correção — o bug não pode mais chegar ao bundle.
+
+**Estado das migrations:** 304 aplicadas, 0 pendentes em produção (verificado com `supabase migration list --linked`).
+
 #### GRO-SEG-001 — service role como credencial de chamada
 
 **Causa:** `rd-reconcile-metrics` usava `SUPABASE_SERVICE_ROLE_KEY` como barreira de autorização (`secretsMatch(bearer, serviceKey)`) e também como `Authorization`/`apikey` na chamada interna ao `rd-sync-deals`. A chave ignora RLS por completo, então todo chamador interno carregava a chave mestra e qualquer log, proxy ou trace que captasse o header entregaria acesso administrativo total ao banco.
