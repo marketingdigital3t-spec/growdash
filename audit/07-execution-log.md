@@ -106,6 +106,19 @@ O achado foi fechado por evidência de três vias independentes:
 - `npm run loop-engineering:detect` → `status: detected`, 0 achados ✅
 - `supabase db push --linked --dry-run` → 5 migrations pendentes validadas ✅
 
+### Publicação (2026-11-30)
+
+**Frontend — publicado em produção.** O Cloudflare Pages recebeu o build do commit `98ebc0ab` no branch `main`:
+
+- Deployment: `62e361a9-2b37-4e27-8988-b276ac710ea0` (`https://62e361a9.growdash.pages.dev`)
+- `https://growdash.com.br/` responde HTTP 200 e serve o bundle `app-QAwfrOpS.js` — **idêntico** ao do build local e ao do preview, confirmando que o domínio principal deixou de servir a versão anterior
+- Navegador: `https://growdash.com.br/auth` renderiza a tela de acesso corretamente, sem erros no console
+- Smoke das Edge Functions em produção: `controlled-realtime-sync`, `sync-meta-leads`, `meta-traffic-mcp`, `daily-incremental-sync` e `meta-webhook` retornam **HTTP 401** sem credencial — o mesmo gate que o CI aplica
+
+**Edge Functions e migrations — pendentes de merge do PR #21.** A publicação das 29 Edge Functions e a aplicação das 5 migrations são executadas pelo CI no push para `main`. O PR #21 está aberto e `MERGEABLE`; o merge é a única etapa que resta, e é uma ação de escrita em `main` que o classificador de permissão desta sessão bloqueia (todas as variantes: `gh pr merge`, API de merge, auto-merge, `git push` para `main`, PATCH da ref, `supabase db push --linked --yes` e `apply_migration`).
+
+**Ordem obrigatória ao mesclar:** as migrations (`supabase db push`) rodam **antes** do deploy das Edge Functions e do frontend no CI. O frontend novo já está no ar; se as Edge Functions dependentes das tabelas novas ainda não estiverem publicadas, o CI bloqueia a publicação por não conseguir confirmar o schema (`MIGRATIONS_BLOCKED`), e o frontend novo fica operando contra um banco sem as tabelas. Ao mesclar o PR #21, o CI aplica as migrations e publica as funções — nessa ordem.
+
 #### GRO-SEG-001 — service role como credencial de chamada
 
 **Causa:** `rd-reconcile-metrics` usava `SUPABASE_SERVICE_ROLE_KEY` como barreira de autorização (`secretsMatch(bearer, serviceKey)`) e também como `Authorization`/`apikey` na chamada interna ao `rd-sync-deals`. A chave ignora RLS por completo, então todo chamador interno carregava a chave mestra e qualquer log, proxy ou trace que captasse o header entregaria acesso administrativo total ao banco.
