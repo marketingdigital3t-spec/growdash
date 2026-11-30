@@ -5,6 +5,8 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { CheckCircle2, Download, Eye, FileImage, FileText, Instagram, MessageCircle, Share2, ShieldCheck, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { parsePublicInvoiceAmount } from "@/lib/publicInvoiceAmount";
+import { validatePublicInvoiceAmount } from "@/lib/publicInvoiceAmount";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -44,7 +46,6 @@ const emptyForm: InvoiceForm = {
   authorization: "",
 };
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const parseMoney = (value: string) => Number(value.replace(/\./g, "").replace(",", "."));
 
 async function fileToPdfImage(file: File) {
   const bytes = await file.arrayBuffer();
@@ -106,13 +107,14 @@ export default function PublicInvoiceForm() {
 
   const submit = useMutation({
     mutationFn: async () => {
-      const amount = parseMoney(form.amount);
+      const amount = parsePublicInvoiceAmount(form.amount);
       if (
         !token ||
         !form.customerName.trim() ||
         !form.customerDocument.trim() ||
         !Number.isFinite(amount) ||
-        amount < 0
+        amount <= 0 ||
+        !validatePublicInvoiceAmount(amount)
       ) {
         throw new Error("Preencha nome, CPF/CNPJ e valor corretamente.");
       }
@@ -132,22 +134,42 @@ export default function PublicInvoiceForm() {
         if (uploadError)
           throw new Error(`Não foi possível anexar a imagem: ${uploadError.message}`);
       }
-      const { error } = await (supabase as any).rpc("submit_public_finance_invoice_form", {
-        p_token: token,
-        p_issuer_name: form.issuerName || null,
-        p_issuer_document: form.issuerDocument || null,
-        p_customer_name: form.customerName,
-        p_customer_document: form.customerDocument,
-        p_customer_email: null,
-        p_customer_address: form.customerAddress || null,
-        p_description: form.description || null,
-        p_amount: amount,
-        p_notes: form.notes || null,
-        p_authorization: form.authorization || null,
-        p_attachment_path: attachmentPath,
-        p_attachment_name: attachment?.name || null,
-      });
-      if (error) throw error;
+      try {
+        const { error } = await (supabase as any).rpc("submit_public_finance_invoice_form", {
+          p_token: token,
+          p_issuer_name: form.issuerName || null,
+          p_issuer_document: form.issuerDocument || null,
+          p_customer_name: form.customerName,
+          p_customer_document: form.customerDocument,
+          p_customer_email: null,
+          p_customer_address: form.customerAddress || null,
+          p_description: form.description || null,
+          p_amount: amount,
+          p_notes: form.notes || null,
+          p_authorization: form.authorization || null,
+          p_attachment_path: attachmentPath,
+          p_attachment_name: attachment?.name || null,
+        });
+        if (error) throw error;
+      } catch (error) {
+        if (attachmentPath) {
+          try {
+            const { error: cleanupError } = await supabase.storage
+              .from("invoice-attachments")
+              .remove([attachmentPath]);
+            if (cleanupError) {
+              console.error("[public-invoice-attachment-cleanup]", {
+                cleanupFailed: true,
+              });
+            }
+          } catch {
+            console.error("[public-invoice-attachment-cleanup]", {
+              cleanupFailed: true,
+            });
+          }
+        }
+        throw error;
+      }
     },
     onSuccess: () => setGenerated({ ...form }),
   });
@@ -227,7 +249,7 @@ export default function PublicInvoiceForm() {
     }
     page.drawLine({ start: { x: width - margin - 220, y }, end: { x: width - margin, y }, thickness: 1.5, color: black });
     page.drawText("TOTAL", { x: width - margin - 220, y: y - 20, font: bold, size: 13, color: black });
-    page.drawText(money.format(parseMoney(generated.amount)), { x: width - margin - 118, y: y - 20, font: bold, size: 13, color: black });
+    page.drawText(money.format(parsePublicInvoiceAmount(generated.amount)), { x: width - margin - 118, y: y - 20, font: bold, size: 13, color: black });
     page.drawText("Esta e uma previa em PDF, nao uma NFS-e autorizada.", { x: margin, y: 42, font: regular, size: 8, color: muted });
     return pdf.save();
   }
@@ -365,7 +387,7 @@ export default function PublicInvoiceForm() {
             <p className="mt-1 text-sm text-muted-foreground">
               {generated.description || "Serviço informado"}
             </p>
-            <p className="mt-4 text-2xl font-black">{money.format(parseMoney(generated.amount))}</p>
+            <p className="mt-4 text-2xl font-black">{money.format(parsePublicInvoiceAmount(generated.amount))}</p>
             {attachmentPreview && (
               <img
                 className="mt-4 max-h-64 w-full rounded-xl border border-border object-contain"

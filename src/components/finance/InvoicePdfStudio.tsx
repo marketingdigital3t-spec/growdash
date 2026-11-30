@@ -33,6 +33,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import type { Sale } from "@/hooks/useSales";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
+import { parseInvoiceAmount } from "@/lib/invoiceAmount";
 
 type Company = { id: string; name: string; legal_name?: string | null };
 type DocumentType =
@@ -176,7 +177,8 @@ export function InvoicePdfStudio({
     () => sales.filter((sale) => sale.status === "confirmed"),
     [sales],
   );
-  const amount = Number(document.amount.replace(",", ".")) || 0;
+  const amount = parseInvoiceAmount(document.amount);
+  const hasValidAmount = amount !== null;
   const currentDocumentTitle = documentTitle(documentType, document.customDocumentType);
   const history = useQuery({
     queryKey: ["financial-document-history", workspaceId],
@@ -262,6 +264,7 @@ export function InvoicePdfStudio({
   ) {
     if (!workspaceId || workspaceId.startsWith("legacy-") || !userId)
       throw new Error("Workspace financeiro não carregado.");
+    if (!hasValidAmount) throw new Error("Informe um valor válido entre R$ 0,00 e R$ 10.000.000,00.");
     const { data, error } = await (supabase as any)
       .from("financial_document_history")
       .insert({
@@ -318,17 +321,11 @@ export function InvoicePdfStudio({
       return;
     setDeletingHistoryId(item.id);
     try {
-      if (item.document.attachmentPath) {
-        const { error: attachmentError } = await supabase.storage
-          .from("invoice-attachments")
-          .remove([item.document.attachmentPath]);
-        if (attachmentError) throw attachmentError;
-      }
-      const { error } = await (supabase as any)
-        .from("financial_document_history")
-        .delete()
-        .eq("id", item.id)
-        .eq("workspace_id", workspaceId);
+      const { error } = await (supabase as any).rpc("delete_financial_document_history", {
+        p_workspace_id: workspaceId,
+        p_ids: [item.id],
+        p_delete_all_invoices: false,
+      });
       if (error) throw error;
       await queryClient.invalidateQueries({
         queryKey: ["financial-document-history", workspaceId],
@@ -418,6 +415,7 @@ export function InvoicePdfStudio({
       }
     }
     const isRequest = documentType !== "invoice";
+    if (!hasValidAmount) throw new Error("Informe um valor válido entre R$ 0,00 e R$ 10.000.000,00.");
     const tax = (amount * (Number(document.taxRate.replace(",", ".")) || 0)) / 100;
     const requestHtml = `<section class="request"><p><b>Nº Solicitação:</b> ${escapeHtml(document.number || "Não informado")}</p><p><b>Data:</b> ${escapeHtml(formatDate(document.issueDate))}</p><p><b>Tipo:</b> ${escapeHtml(currentDocumentTitle)}</p><p><b>Categoria:</b> ${escapeHtml(document.category || "Não informada")}</p><p><b>Solicitante:</b> ${escapeHtml(document.requester || "Não informado")}</p><p><b>Setor:</b> ${escapeHtml(document.department || "Não informado")}</p><p><b>Descrição:</b> ${escapeHtml(document.description || "Não informada")}</p><p><b>Pagamento:</b> ${escapeHtml(document.paymentMethod || "Não informado")}</p><p><b>Chave PIX:</b> ${escapeHtml(document.pixKey || "Não informada")}</p><p class="amount"><b>Valor total:</b> ${money.format(amount)}</p><p><b>Autorizado por:</b> ${escapeHtml(document.authorization || "Não autorizado")}</p><p><b>Data de autorização:</b> Não informada</p>${document.notes ? `<p><b>Observações:</b> ${escapeHtml(document.notes)}</p>` : ""}</section>`;
     const invoiceHtml = `<section class="grid"><div class="card"><div class="label">Emitente</div><div class="value">${escapeHtml(document.issuerName || "Não informado")}<br>${escapeHtml(document.issuerDocument || "Documento não informado")}<br>${escapeHtml(document.issuerAddress || "Endereço não informado")}</div></div><div class="card"><div class="label">Solicitante</div><div class="value">${escapeHtml(document.customerName || "Não informado")}<br>${escapeHtml(document.customerDocument || "Documento não informado")}<br>${escapeHtml(document.customerAddress || "Endereço não informado")}</div></div></section><section class="service"><div class="label">Serviço</div><div class="value">${escapeHtml(document.description || "Prestação de serviços")}</div><div class="label" style="margin-top:16px">Autorizado por</div><div class="value">${escapeHtml(document.authorization || "Não informado")}</div><div class="label" style="margin-top:16px">Código do serviço municipal</div><div class="value">${escapeHtml(document.serviceCode || "Não informado")}</div><div class="label" style="margin-top:16px">Observações</div><div class="value">${escapeHtml(document.notes || "—")}</div></section><section class="totals"><div class="row"><span>Valor dos serviços</span><b>${money.format(amount)}</b></div><div class="row"><span>Tributos</span><b>${money.format(tax)}</b></div><div class="row total"><span>Total</span><span>${money.format(amount + tax)}</span></div></section><div class="notice"><b>Importante:</b> esta é uma prévia em PDF, não uma NFS-e autorizada. A emissão fiscal válida exige integração fiscal e autorização tributária.</div>`;
@@ -445,6 +443,7 @@ export function InvoicePdfStudio({
     const border = rgb(0.84, 0.84, 0.84);
     const width = page.getWidth();
     const margin = 44;
+    if (!hasValidAmount) throw new Error("Informe um valor válido entre R$ 0,00 e R$ 10.000.000,00.");
     const tax = (amount * (Number(document.taxRate.replace(",", ".")) || 0)) / 100;
     const wrap = (text: string, maxWidth: number, font = regular, size = 10) => {
       const lines: string[] = [];
@@ -946,7 +945,7 @@ export function InvoicePdfStudio({
           <p className="mt-4 text-xs text-muted-foreground">{currentDocumentTitle}</p>
           <p className="mt-1 text-lg font-black">{document.number}</p>
           <p className="mt-4 text-xs text-muted-foreground">Valor total</p>
-          <p className="text-2xl font-black text-primary">{money.format(amount)}</p>
+          <p className="text-2xl font-black text-primary">{hasValidAmount ? money.format(amount) : "—"}</p>
           <p className="mt-4 text-xs text-muted-foreground">Status</p>
           <p className="font-bold">
             {requestMode ? document.authorization || "Não autorizado" : "Prévia em PDF"}
