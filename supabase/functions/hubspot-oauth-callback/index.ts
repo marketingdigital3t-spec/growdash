@@ -16,7 +16,10 @@ Deno.serve(async (req) => {
   const redirectUri = Deno.env.get("HUBSPOT_OAUTH_REDIRECT_URI") ?? `${supabaseUrl}/functions/v1/hubspot-oauth-callback`;
   const tokenResponse = await fetchWithTimeout("https://api.hubapi.com/oauth/v1/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, code }) }, 15_000);
   const token = await tokenResponse.json().catch(() => ({})); if (!tokenResponse.ok || !token.access_token) return page("error", "O HubSpot não aceitou a troca do código. Confira o App ID e a URL de retorno.");
-  const accountResponse = await fetchWithTimeout(`https://api.hubapi.com/oauth/v1/access-tokens/${encodeURIComponent(token.access_token)}`, 15_000); const account = await accountResponse.json().catch(() => ({}));
+  // Never place the access token in the URL: any proxy, log or trace that
+  // captures the request line would capture the credential. The integrations
+  // endpoint identifies the account from the Bearer token itself.
+  const accountResponse = await fetchWithTimeout("https://api.hubapi.com/integrations/v1/me", { headers: { Authorization: `Bearer ${token.access_token}`, Accept: "application/json" } }, 15_000); const account = await accountResponse.json().catch(() => ({}));
   const accountId = String(account.hub_id || account.user || "").trim(); if (!accountResponse.ok || !accountId) return page("error", "A autorização foi concluída, mas não foi possível identificar a conta HubSpot.");
   const expiresAt = new Date(Date.now() + Number(token.expires_in || 1800) * 1000).toISOString();
   const values = { provider_account_id: accountId, api_token: token.access_token, is_active: true, token_expires_at: expiresAt, permission_health: "healthy", last_permission_check_at: new Date().toISOString(), last_health_error: null, updated_at: new Date().toISOString() };

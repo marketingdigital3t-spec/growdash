@@ -25,8 +25,10 @@ async function fetchProfile(url: URL, token: string) {
   ]) {
     const attempt = new URL(url);
     attempt.searchParams.set("fields", fields);
-    attempt.searchParams.set("access_token", token);
-    lastResponse = await fetchWithTimeout(attempt, {}, 15_000);
+    // The access token travels in the Authorization header. A token in the
+    // query string is captured by any proxy, log or trace that records the
+    // request line.
+    lastResponse = await fetchWithTimeout(attempt, { headers: { Authorization: `Bearer ${token}` } }, 15_000);
     lastPayload = await lastResponse.json().catch(() => ({}));
     if (lastResponse.ok && (lastPayload.id || lastPayload.user_id)) return { response: lastResponse, payload: lastPayload };
   }
@@ -68,6 +70,11 @@ Deno.serve(async (req) => {
       return page("error", instagramError(short, "O Instagram não aceitou a troca do código. Confira o App ID, o App Secret e a URL de redirecionamento cadastrada"));
     }
     const longUrl = new URL("https://graph.instagram.com/access_token");
+    // The provider contract for this endpoint requires `client_secret` and
+    // `access_token` as query parameters — there is no header or body form
+    // alternative. This is the only request where the credential still
+    // travels in the URL, and the URL is never logged: every other Instagram
+    // call carries the token in the Authorization header.
     longUrl.searchParams.set("grant_type", "ig_exchange_token");
     longUrl.searchParams.set("client_secret", appSecret);
     longUrl.searchParams.set("access_token", short.access_token);

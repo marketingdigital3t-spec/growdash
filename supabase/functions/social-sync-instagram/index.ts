@@ -9,10 +9,13 @@ const corsHeaders = {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function graphJson(url: URL) {
+async function graphJson(url: URL, token: string) {
   let response: Response | null = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    response = await fetchWithTimeout(url, { headers: { Accept: "application/json" } }, 15_000);
+    // The access token travels in the Authorization header. A token in the
+    // query string is captured by any proxy, log or trace that records the
+    // request line.
+    response = await fetchWithTimeout(url, { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } }, 15_000);
     if (response.status !== 429) break;
     await response.text();
     await sleep(800 * (attempt + 1));
@@ -30,9 +33,8 @@ async function profileJson(base: string, accountId: string, token: string) {
   ]) {
     const url = new URL(`${base}/${accountId}`);
     url.searchParams.set("fields", fields);
-    url.searchParams.set("access_token", token);
     try {
-      return await graphJson(url);
+      return await graphJson(url, token);
     } catch (error) {
       lastError = error;
     }
@@ -52,8 +54,7 @@ async function mediaInsights(base: string, mediaId: string, token: string, isVid
   const readGroup = async (metrics: string[]) => {
     const request = new URL(`${base}/${mediaId}/insights`);
     request.searchParams.set("metric", metrics.join(","));
-    request.searchParams.set("access_token", token);
-    const payload = await graphJson(request);
+    const payload = await graphJson(request, token);
     for (const item of payload.data ?? []) result[item.name] = Number(item.values?.[0]?.value ?? item.value ?? 0);
   };
   for (const metrics of metricGroups) {
@@ -79,12 +80,14 @@ async function mediaPages(base: string, accountId: string, token: string) {
   let next: string | null = null;
   do {
     const request = next ? new URL(next) : new URL(`${base}/${accountId}/media`);
+    // The provider returns `paging.next` with the access token embedded in the
+    // query string. Strip it and send the credential in the header instead.
+    request.searchParams.delete("access_token");
     if (!next) {
       request.searchParams.set("fields", fields);
       request.searchParams.set("limit", "25");
-      request.searchParams.set("access_token", token);
     }
-    const payload = await graphJson(request);
+    const payload = await graphJson(request, token);
     if (Array.isArray(payload.data)) items.push(...payload.data);
     next = typeof payload.paging?.next === "string" ? payload.paging.next : null;
   } while (next && items.length < 100);
