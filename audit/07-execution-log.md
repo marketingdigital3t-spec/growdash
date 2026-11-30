@@ -67,13 +67,15 @@ Status geral: **Fases 1 a 4 concluídas. Correção de código não executada �
 
 Os subagentes entregaram as correções, mas quatro problemas exigiram interferência do orquestrador — todos corrigidos e verificados:
 
-1. **Migration já aplicada editada (`GRO-JOBS-008`)** — o subagente alterou `20260723030000` e `20260723123000`, que **já estão aplicadas em produção**. Editá-las não muda o cron agendado e viola a `AGENTS.md`. Revertidas e substituídas por `20261130140000_reschedule_daily_incremental_sync_to_0300_utc.sql`, que re-agenda via `cron.unschedule` + `cron.schedule`. O contrato de teste foi reescrito para ler a migration nova e para garantir que as aplicadas não foram tocadas.
+1. **Migration já aplicada editada (`GRO-JOBS-008`)** — o subagente alterou `20260723030000` e `20260723123000`, que **já estão aplicadas em produção**. Editá-las não muda o cron agendado e viola a `AGENTS.md`. As duas foram revertidas ao estado de `HEAD`.
 
 2. **Hash de payload não determinístico (`GRO-RD-004`)** — o fallback de idempotência usava `JSON.stringify(payload)`, que depende da ordem de inserção das chaves: o mesmo evento reentregue com as chaves reordenadas virava "evento novo" e o efeito executava duas vezes. O `stableValue`/`stableStringify` que já existia privado em `loopEngineeringContract.ts` foi exportado e aplicado.
 
 3. **Redactor não conectado (`GRO-OBS-001`)** — o `syncErrorRedaction.ts` novo era importado **apenas pelo próprio teste**: a persistência em `sync_execution_runs`, os dois `console.error` e os dois eventos de Sentry continuavam recebendo a mensagem crua. Conectado aos cinco pontos, e o teste passou a exigir a integração real.
 
 4. **Dois contratos contraditórios sobre `.env.example`** — `syncHardeningContract` exigia valor com formato `sb_publishable_`; o novo `envExampleSecurity` exige valores vazios. Resolvido pelo critério mais forte e mais recente (vazio), ajustando o contrato antigo para preservar a intenção real: a variável do front-end é a publicável, nunca uma `sb_secret_`.
+
+5. **Divergência de horário que não existia (`GRO-JOBS-008`)** — a auditoria marcou como falha o job diário agendado às `06:00 UTC`. A leitura do contrato operacional mostra que 06:00 UTC equivale a **03:00 em `America/Sao_Paulo`**, que é o fuso de negócio do projeto (`BUSINESS_TIMEZONE` em `src/lib/businessDate.ts`), e o próprio comentário da migration original registra essa equivalência. O padrão do repositório é agendar em UTC e documentar o equivalente em BRT — como o daily reconciliation (`0 7 * * *` = 04:00 BRT). **O horário original era intencional.** A migration de re-agendamento para `0 3 * * *` foi removida por reverter o job para 00:00 BRT, e o contrato de teste passou a travar o horário em UTC *e* exigir que a equivalência em BRT continue documentada, para que uma troca silenciosa de fuso não passe despercebida.
 
 ### Achados bloqueados por credencial/ambiente (sem correção de código)
 
@@ -128,7 +130,7 @@ O achado foi fechado por evidência de três vias independentes:
 
 #### GRO-MIGRATIONS-001 / GRO-SEG-003 — senha literal em migration versionada
 
-**Causa:** a migration `20260525123917_ccf84054-d8fe-4567-8b0f-3d486ad8ad2e.sql:4` grava `encrypted_password = crypt('admin', gen_salt('bf'))` — uma senha literal no arquivo versionado. O repositório `marketingdigital3t-spec/growdash` é **público** (`"private": false`, `"visibility": "public"`), o que torna a credencial recuperável por qualquer leitor.
+**Causa:** a migration `20260525123917_ccf84054-d8fe-4567-8b0f-3d486ad8ad2e.sql:4` grava `encrypted_password = crypt('admin', gen_salt('bf'))` — uma senha literal no arquivo versionado. O repositório `marketingdigital3t-spec/growdash` é **público** (`"private": false`, `"visibility": "public"`), o que torna a credencial recuperável por qualquer leitor. **Atualizado em 2026-11-30: o repositório foi tornado privado.**
 
 **Estado verificado:**
 - A rotação já está aplicada em produção: `supabase/migrations/20261104000001_rotate_default_admin_password.sql` consta na lista de migrations aplicadas do projeto `cixnvosxqlacjbpymjha` e substitui o hash por um valor aleatório irreversível (`extensions.crypt(encode(extensions.gen_random_bytes(32), 'hex'), ...)`).
