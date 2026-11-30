@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.97.0";
 import { fetchWithTimeout } from "../../../src/lib/syncReliabilityPolicy.ts";
+import { resolveWorkspaceMembership } from "../../../src/lib/resolveWorkspaceMembership.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -50,6 +51,27 @@ Deno.serve(async (req) => {
     }
 
     const accountId = `act_${numericAccountId}`;
+
+    // Resolve o workspace ativo do usuário antes de chamar a Meta: usuários sem
+    // membership válido não devem provocar chamadas externas nem validar tokens.
+    // Call sites: src/components/settings/MetaManualConnectionCard.tsx invoca esta Edge Function.
+    // Schemas lidos: workspace_members(workspace_id, user_id, status); ad_accounts(workspace_id, account_id, ...).
+    const admin = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const { data: membership, error: membershipError } = await admin
+      .from("workspace_members")
+      .select("workspace_id,status")
+      .eq("user_id", user.id)
+      .eq("status", "active")
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    const membershipResolution = resolveWorkspaceMembership({ data: membership, error: membershipError });
+    if (!membershipResolution.ok) {
+      if (membershipResolution.reason === "query_error") throw new Error(membershipResolution.message);
+      return json({ error: membershipResolution.message }, 403);
+    }
+    const workspaceId = membershipResolution.workspaceId;
+
     const graphVersion = Deno.env.get("META_GRAPH_API_VERSION") ?? "v25.0";
     const fields = "id,account_id,name,currency,timezone_name,timezone_offset_hours_utc";
     const metaResponse = await fetchWithTimeout(
@@ -78,20 +100,17 @@ Deno.serve(async (req) => {
       return json({ error: "A Meta devolveu uma conta diferente do ID informado." }, 400);
     }
 
-    // Resolve o workspace ativo do usuário para evitar escrita cross-tenant:
-    // a assinatura Meta→workspace deve ser feita com workspace_id, não apenas user_id.
-    // Call sites: src/components/settings/MetaManualConnectionCard.tsx invoca esta Edge Function.
-    // Schemas lidos: workspace_members(workspace_id, user_id, active); ad_accounts(workspace_id, account_id, ...).
-    const admin = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-    const { data: membership, error: membershipError } = await admin
-      .from("workspace_members")
-      .select("workspace_id")
-      .eq("user_id", user.id)
-      .eq("active", true)
-      .maybeSingle();
-    if (membershipError) throw membershipError;
-    if (!membership) return json({ error: "Usuário não pertence a nenhum workspace ativo." }, 403);
-    const workspaceId = membership.workspace_id;
+    const { data: conflictingRows, error: conflictError } = await admin
+      .from("ad_accounts")
+      .select("id,workspace_id")
+      .in("account_id", [accountId, numericAccountId])
+      .not("workspace_id", "is", null)
+      .neq("workspace_id", workspaceId)
+      .limit(1);
+    if (conflictError) throw conflictError;
+    if (conflictingRows?.length) {
+      return json({ error: "Esta conta de anúncio já está vinculada a outro workspace." }, 409);
+    }
 
     const { data: existingRows, error: existingError } = await admin
       .from("ad_accounts")
@@ -105,6 +124,7 @@ Deno.serve(async (req) => {
     const now = new Date().toISOString();
     const values = {
       user_id: user.id,
+      workspace_id: workspaceId,
       account_id: accountId,
       provider_account_id: numericAccountId,
       name: String(meta.name || accountId).slice(0, 255),
