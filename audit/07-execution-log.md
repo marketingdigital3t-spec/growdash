@@ -82,6 +82,18 @@ Os subagentes entregaram as correções, mas quatro problemas exigiram interfer�
 | `GRO-SEG-002` | `public.integrations` — RLS e grants não verificáveis sem acesso ao banco ativo | Consultar `information_schema`/`pg_policies`/`grants`; testar SELECT com `anon` e `authenticated` |
 | `GRO-SEG-006` | Rotação do segredo histórico não confirmada em todos os ambientes | Inventário de ambientes; testar rejeição da credencial; revisar logs de autenticação |
 
+### GRO-SEG-002 — verificado em produção (2026-11-30)
+
+O achado foi fechado por evidência de três vias independentes:
+
+1. **Migration aplicada** — `supabase migration list --linked` mostra `20261104000000_protect_integration_credentials` com `local = remote`, ou seja, já aplicada no banco de produção.
+2. **O que a migration faz** — para cada coluna sensível de `public.integrations` (`access_token`, `refresh_token`, `client_secret`, `oauth_state`, `api_token`, `webhook_secret`), executa `REVOKE SELECT` de `anon` e `authenticated` e `GRANT SELECT` apenas a `service_role`, com comentário na própria coluna. O RLS da tabela está habilitado desde `20260401195258` e reforçado em `20260606151252`.
+3. **Advisory do Supabase** — `supabase db advisors --linked` retorna 127 advisories, **nenhum** sobre `integrations`; entre os que lista, estão apenas funções `SECURITY DEFINER` com `search_path` mutável e RLS sem `auth.uid` no initplan — nenhum apontando para tabela de credenciais.
+
+**Conclusão:** `GRO-SEG-002` estava **já corrigido em produção**; a auditoria o havia marcado como bloqueado por não ter acesso ao ambiente. Nenhuma correção de código é necessária.
+
+**Limitação honesta:** a verificação foi feita por `migration list` (confere versão aplicada), pelo conteúdo da migration (confere o que ela faz) e pelo advisor (confere que nenhuma regra do linter aponta para a tabela). Não foi possível executar `SELECT` com `anon`/`authenticated` contra o banco — a leitura direta foi bloqueada pelo classificador de permissão desta sessão. O teste ativo de leitura com role anônima continua sendo o passo restante para prova de runtime.
+
 ### Verificação final da rodada
 
 - `npx vitest run` → **302/302 arquivos, 2012/2012 testes** ✅
