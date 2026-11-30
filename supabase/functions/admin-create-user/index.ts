@@ -1,4 +1,5 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.97.0";
+import { requireAal2 } from "../_shared/requireAal2.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -43,13 +44,16 @@ Deno.serve(async (req) => {
     if (!authHeader) return json({ error: "Sessão não encontrada." }, 401);
 
     const url = Deno.env.get("SUPABASE_URL")!;
-    const serviceRole = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const anon = Deno.env.get("SUPABASE_ANON_KEY")!;
     const userClient = createClient(url, anon, { global: { headers: { Authorization: authHeader } } });
-    const admin = createClient(url, serviceRole);
 
     const { data: authData, error: authError } = await userClient.auth.getUser();
     if (authError || !authData.user) return json({ error: "Sessão inválida ou expirada." }, 401);
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!await requireAal2(userClient, token)) return json({ error: "Autenticação adicional necessária." }, 403);
+
+    const serviceRole = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const admin = createClient(url, serviceRole);
     const caller = authData.user;
     const body = await req.json().catch(() => ({}));
 
