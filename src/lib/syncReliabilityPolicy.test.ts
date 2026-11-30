@@ -3,6 +3,7 @@ import {
   SYNC_EXECUTION_MAX_AGE_MS,
   META_AD_CATALOG_PAGE_SIZE,
   SYNC_LEAD_RUN_BUDGET_MS,
+  SYNC_META_BALANCE_DEADLINE_MS,
   hasExceededSyncDeadline,
   classifyAbandonedExecution,
   fetchWithTimeout,
@@ -28,6 +29,7 @@ describe("sync reliability policy", () => {
     expect(SYNC_EXECUTION_MAX_AGE_MS).toBeGreaterThanOrEqual(5 * 60_000);
     expect(META_AD_CATALOG_PAGE_SIZE).toBeGreaterThanOrEqual(500);
     expect(SYNC_LEAD_RUN_BUDGET_MS).toBeLessThanOrEqual(120_000);
+    expect(SYNC_META_BALANCE_DEADLINE_MS).toBeLessThanOrEqual(120_000);
     expect(hasExceededSyncDeadline(Date.now() - 1)).toBe(true);
     expect(hasExceededSyncDeadline(Date.now() + 60_000)).toBe(false);
   });

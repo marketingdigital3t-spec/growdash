@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { classifySyncErrorCode, SYNC_ERROR_CODES } from "../../../src/lib/syncContract.ts";
-import { fetchWithTimeout } from "../../../src/lib/syncReliabilityPolicy.ts";
+import { parseAvailableBalance } from "../../../src/lib/metaBalanceAmount.ts";
+import { fetchWithTimeout, hasExceededSyncDeadline, remainingSyncTimeoutMs, SYNC_META_BALANCE_DEADLINE_MS } from "../../../src/lib/syncReliabilityPolicy.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -12,14 +13,6 @@ function statusForMetaError(code: number | null): "expired" | "error" | "unknown
   if (code === 190) return "expired";
   if (code === 10 || code === 100 || code === 200) return "error";
   return "unknown";
-}
-
-function parseMoney(value: unknown): number | null {
-  if (typeof value !== "string") return null;
-  const match = value.match(/R\$\s*([\d.,]+)/i);
-  if (!match) return null;
-  const parsed = Number(match[1].replace(/\./g, "").replace(",", "."));
-  return Number.isFinite(parsed) ? parsed : null;
 }
 
 Deno.serve(async (req) => {
@@ -62,7 +55,7 @@ Deno.serve(async (req) => {
     // Fetch accounts: if user authenticated, only their accounts; otherwise (cron) all
     // A manual deactivation is authoritative. Balance sync must not even
     // fetch, update, or reactivate accounts marked as disconnected.
-    let accountsQuery = supabaseAdmin.from("ad_accounts").select("id, account_id, name, access_token, connection_status").neq("connection_status", "disconnected");
+    let accountsQuery = supabaseAdmin.from("ad_accounts").select("id, account_id, name, access_token, connection_status, currency").neq("connection_status", "disconnected");
     if (userId) {
       accountsQuery = accountsQuery.eq("user_id", userId);
     }
@@ -80,8 +73,40 @@ Deno.serve(async (req) => {
 
     let updated = 0;
     const errors: string[] = [];
+    const deadlineAt = Date.now() + SYNC_META_BALANCE_DEADLINE_MS;
+    let processed = 0;
+    let deadlineExceeded = false;
+    const pendingAccountIds: string[] = [];
+    const markAccountsPending = async (pendingAccounts: typeof accounts) => {
+      if (!pendingAccounts.length) return;
+      const attemptedAt = new Date().toISOString();
+      const ids = pendingAccounts.map((pending) => pending.id);
+      pendingAccountIds.push(...ids);
+      const { error: pendingError } = await supabaseAdmin
+        .from("ad_accounts")
+        .update({
+          connection_status: "unknown",
+          last_sync_error: "Meta balance sync deadline exceeded; account pending retry",
+          last_sync_error_code: SYNC_ERROR_CODES.PROVIDER_TIMEOUT,
+          last_sync_attempt_at: attemptedAt,
+        })
+        .in("id", ids)
+        .neq("connection_status", "disconnected");
+      if (pendingError) {
+        errors.push(`${pendingAccounts.map((pending) => pending.name).join(", ")}: pending status update failed - ${pendingError.message}`);
+      }
+    };
 
-    for (const account of accounts) {
+    for (let index = 0; index < accounts.length; index++) {
+
+      const account = accounts[index];
+      if (hasExceededSyncDeadline(deadlineAt)) {
+        deadlineExceeded = true;
+        await markAccountsPending(accounts.slice(index));
+        errors.push(`Meta balance sync deadline exceeded; ${pendingAccountIds.length} account(s) pending retry`);
+        break;
+      }
+      processed++;
       const attemptedAt = new Date().toISOString();
       try {
         const rawAccountId = account.account_id;
@@ -90,7 +115,7 @@ Deno.serve(async (req) => {
 
         // Fetch account balance info from Meta API with all relevant financial fields
         const url = `${graphBase}/${metaAccountId}?fields=balance,spend_cap,amount_spent,funding_source_details&access_token=${accessToken}`;
-        const res = await fetchWithTimeout(url, 15_000);
+        const res = await fetchWithTimeout(url, {}, remainingSyncTimeoutMs(deadlineAt, 15_000));
         const data = await res.json();
 
         if (data.error) {
@@ -122,10 +147,8 @@ Deno.serve(async (req) => {
         // amount due and must never drive a low-balance alert.
         if (remainingBalance === null && data.funding_source_details?.display_string) {
           const displayStr = String(data.funding_source_details.display_string);
-          if (/saldo\s+dispon[ií]vel|available\s+balance/i.test(displayStr)) {
-            remainingBalance = parseMoney(displayStr);
-            if (remainingBalance !== null) console.log(`${account.name}: parsed available balance from funding_source_details = ${remainingBalance}`);
-          }
+          remainingBalance = parseAvailableBalance(displayStr, account.currency);
+          if (remainingBalance !== null) console.log(`${account.name}: parsed available balance from funding_source_details = ${remainingBalance}`);
         }
 
         // Do not persist `balance`: Meta documents it as the bill amount due.
@@ -203,24 +226,49 @@ Deno.serve(async (req) => {
             .neq("connection_status", "disconnected");
         }
       } catch (e) {
-        const msg = (e as Error).message;
+        const timedOut = hasExceededSyncDeadline(deadlineAt);
+        const msg = timedOut
+          ? "Meta balance sync deadline exceeded; account pending retry"
+          : (e as Error).message;
         errors.push(`${account.name}: ${msg}`);
         await supabaseAdmin
           .from("ad_accounts")
           .update({
             connection_status: "unknown",
             last_sync_error: msg,
+            last_sync_error_code: timedOut ? SYNC_ERROR_CODES.PROVIDER_TIMEOUT : null,
             last_sync_attempt_at: attemptedAt,
           })
           .eq("id", account.id)
           .neq("connection_status", "disconnected");
+        if (timedOut) {
+          deadlineExceeded = true;
+          await markAccountsPending(accounts.slice(index + 1));
+          break;
+        }
       }
+    }
+
+    // Persistence and balance parsing can outlive the provider request. If the
+    // final account finishes after the aggregate deadline, surface that fact
+    // instead of returning a misleading successful 200 response.
+    if (!deadlineExceeded && hasExceededSyncDeadline(deadlineAt)) {
+      deadlineExceeded = true;
+      errors.push("Meta balance sync deadline exceeded after account processing; retry remaining work");
     }
 
     console.log(`Balance sync complete: ${updated}/${accounts.length} updated`);
 
     return new Response(
-      JSON.stringify({ success: errors.length === 0, updated, total: accounts.length, errors: errors.length > 0 ? errors : undefined }),
+      JSON.stringify({
+        success: errors.length === 0,
+        updated,
+        processed,
+        total: accounts.length,
+        pending_account_ids: pendingAccountIds,
+        retryable: deadlineExceeded,
+        errors: errors.length > 0 ? errors : undefined,
+      }),
       { status: errors.length ? 207 : 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (e) {
