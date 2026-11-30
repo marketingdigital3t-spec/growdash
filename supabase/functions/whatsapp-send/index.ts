@@ -30,9 +30,25 @@ Deno.serve(async (req) => {
     : await fetchWithTimeout(`https://graph.facebook.com/v23.0/${number.phone_number_id}/messages`, { method: "POST", headers: { Authorization: `Bearer ${number.access_token}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: conversation.wa_contact_id, type: "text", text: { body: text } }) }, 15_000);
   const result = await response.json().catch(() => ({}));
   if (!response.ok || result.error) return json({ error: result.error?.message || result.message || "O provedor recusou o envio." }, 400);
-  const wamid = result.messages?.[0]?.id || result.id || result.messageId || crypto.randomUUID();
-  await admin.from("whatsapp_messages").insert({ workspace_id: conversation.workspace_id, conversation_id: conversation.id, wamid, direction: "outbound", message_type: "text", body: text, status: "sent" });
+  const wamid = result.messages?.[0]?.id || result.id || result.messageId;
+  if (!wamid) return json({ sent: false, status: "uncertain", error: "O provedor aceitou o envio, mas não retornou um identificador para reconciliação." }, 503);
+  const { data: existingMessage, error: lookupError } = await admin.from("whatsapp_messages").select("wamid,conversation_id,workspace_id").eq("wamid", wamid).maybeSingle();
+  if (lookupError) return json({ sent: false, status: "uncertain", wamid, error: "Não foi possível reconciliar a persistência da mensagem." }, 503);
+  if (existingMessage && (existingMessage.conversation_id !== conversation.id || existingMessage.workspace_id !== conversation.workspace_id)) {
+    return json({ sent: false, status: "uncertain", wamid, error: "O identificador retornado pelo provedor já está associado a outra conversa." }, 503);
+  }
+  if (!existingMessage) {
+    const { error: messageError } = await admin.from("whatsapp_messages").insert({ workspace_id: conversation.workspace_id, conversation_id: conversation.id, wamid, direction: "outbound", message_type: "text", body: text, status: "sent" });
+    if (messageError) {
+      const { data: reconciledMessage, error: reconcileError } = await admin.from("whatsapp_messages").select("wamid,conversation_id,workspace_id").eq("wamid", wamid).maybeSingle();
+      if (reconcileError || !reconciledMessage || reconciledMessage.conversation_id !== conversation.id || reconciledMessage.workspace_id !== conversation.workspace_id) {
+        return json({ sent: false, status: "uncertain", wamid, error: "O provedor aceitou a mensagem, mas não foi possível confirmar sua persistência." }, 503);
+      }
+    }
+  }
   await cancelWhatsAppFollowups(admin, conversation.id);
-  await admin.from("whatsapp_conversations").update({ last_message_at: new Date().toISOString(), last_outbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", conversation.id);
+  const now = new Date().toISOString();
+  const { data: updatedConversation, error: conversationError } = await admin.from("whatsapp_conversations").update({ last_message_at: now, last_outbound_at: now, updated_at: now }).eq("id", conversation.id).select("id").maybeSingle();
+  if (conversationError || !updatedConversation) return json({ sent: false, status: "uncertain", wamid, error: "A mensagem foi persistida, mas não foi possível confirmar a atualização da conversa." }, 503);
   return json({ sent: true, wamid });
 });

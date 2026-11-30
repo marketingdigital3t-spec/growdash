@@ -235,6 +235,42 @@ async function defaultRunCommand(command, timeoutMs = 15 * 60_000) {
   }
 }
 
+export async function scanBackendSources({ enumerateFiles = async () => (await execFile("git", ["ls-files", "supabase/functions"])).stdout.split("\n").filter((file) => file.endsWith(".ts")), readSource = (file) => readFile(file, "utf8") } = {}) {
+  let files;
+  try {
+    files = await enumerateFiles();
+  } catch (error) {
+    return [finding({
+      command: "backend-scan:supabase/functions",
+      result: { exitCode: 2, signal: null, timedOut: false, stdout: "", stderr: `Falha ao enumerar fontes do backend: ${error instanceof Error ? error.message : String(error)}` },
+      severity: "high",
+      category: "runtime",
+      title: "Varredura de backend incompleta: falha ao enumerar fontes",
+    })];
+  }
+  const findings = [];
+  for (const file of files) {
+    let source;
+    try {
+      source = await readSource(file);
+    } catch (error) {
+      findings.push(finding({
+        command: `backend-scan:${file}`,
+        result: { exitCode: 2, signal: null, timedOut: false, stdout: "", stderr: `Falha ao ler fonte do backend: ${error instanceof Error ? error.message : String(error)}` },
+        severity: "high",
+        category: "runtime",
+        title: `Varredura de backend incompleta: falha ao ler ${file}`,
+      }));
+      continue;
+    }
+    for (const issue of detectBackendSourceRegressions(source, file)) {
+      const result = { exitCode: 2, signal: null, timedOut: false, stdout: `line=${issue.line}`, stderr: "Consulta pode converter falha de backend em coleção vazia." };
+      findings.push(finding({ command: `backend-scan:${file}`, result, severity: issue.severity, category: issue.category, title: issue.title }));
+    }
+  }
+  return findings;
+}
+
 function renderMarkdown(report) {
   const rows = report.findings.length ? report.findings.map((item) => `| ${item.severity} | ${item.category} | ${item.title} | ${item.remediation} | ${item.releaseDecision} |`).join("\n") : "| — | — | Nenhum achado | — | eligible |";
   return `# Loop Engineering\n\n- Execução: ${report.runId}\n- Commit: ${report.commitSha}\n- Modo: ${report.mode}\n- Status: ${report.status}\n\n## Achados\n\n| Severidade | Categoria | Título | Remediação | Release |\n|---|---|---|---|---|\n${rows}\n\n## Pendências\n\n${report.findings.length ? report.findings.map((item) => `- ${item.title}: ${sanitizeText(item.evidence.stderr || "evidência registrada")}`).join("\n") : "- Nenhuma"}\n`;
@@ -255,6 +291,20 @@ export async function runLoop({ mode = "detect", output = "reports/loop-engineer
     const sentryFinding = sentryConfigurationFinding({ required: sentryRequired, token: sentryToken, organization: sentryOrganization, project: sentryProject, dsn: sentryDsn });
     if (sentryFinding) findings.push(sentryFinding);
     for (const command of commands) {
+      if (!ALLOWED_COMMANDS.has(command)) {
+        const safeCommand = sanitizeText(command);
+        findings.push({
+          ...finding({
+            command: safeCommand,
+            result: { exitCode: 2, signal: null, timedOut: false, stdout: "", stderr: `Comando de detecção não permitido: ${safeCommand}` },
+            severity: "high",
+            category: "authorization",
+            title: `Comando de detecção não permitido: ${safeCommand}`,
+          }),
+          remediation: "blocked",
+        });
+        continue;
+      }
       const result = await runCommand(command);
       if (result.exitCode !== 0 || result.timedOut) {
         findings.push(finding({ command, result, severity: result.timedOut ? "high" : "medium", title: result.timedOut ? `Comando timeout: ${command}` : `Comando falhou: ${command}`, category: result.timedOut ? "runtime" : /build/.test(command) ? "build" : /test|lint/.test(command) ? "test" : "runtime" }));
@@ -264,17 +314,7 @@ export async function runLoop({ mode = "detect", output = "reports/loop-engineer
         findings.push(finding({ command, result, severity: "high", category: "data_availability", title: `Zero exibido durante loading: ${command}` }));
       }
     }
-    if (backendScan) {
-      let files = [];
-      try { files = (await execFile("git", ["ls-files", "supabase/functions"])).stdout.split("\n").filter((file) => file.endsWith(".ts")); } catch { files = []; }
-      for (const file of files) {
-        const source = await readFile(file, "utf8").catch(() => "");
-        for (const issue of detectBackendSourceRegressions(source, file)) {
-          const result = { exitCode: 2, signal: null, timedOut: false, stdout: `line=${issue.line}`, stderr: "Consulta pode converter falha de backend em coleção vazia." };
-          findings.push(finding({ command: `backend-scan:${file}`, result, severity: issue.severity, category: issue.category, title: issue.title }));
-        }
-      }
-    }
+    if (backendScan) findings.push(...await scanBackendSources());
     if (mode !== "detect") {
       const plans = plan ? [plan] : autoRepair ? findings.map((item) => createAutomaticRemediationPlan(item)).filter(Boolean) : [];
       if (!plans.length && !autoRepair) {

@@ -9,6 +9,7 @@ import { isValidCivilDate } from "../_shared/mcpContract.ts";
 import { crmLeadDateBounds } from "../_shared/crmLeadPeriod.ts";
 import { resolveAuthorizedAdAccounts } from "../_shared/adAccountAccess.ts";
 import { fetchSupabaseWithTimeout } from "../_shared/supabaseFetch.ts";
+import { resolveAuthorizedFunnelIds, resolveSalesScope } from "../../../src/lib/salesScope.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -84,6 +85,25 @@ Deno.serve(async (req) => {
     const accounts = resolvedAccounts.filter((account) => !account.workspace_id || account.workspace_id === workspace.id);
     if (requestedAccountIds.length && (accounts || []).length !== requestedAccountIds.length) return json({ error: "ACCOUNT_SCOPE_NOT_AUTHORIZED" }, 403);
     const accountIds = (accounts || []).map((account) => account.id);
+    if (funnelIds.length) {
+      const { data: authorizedFunnels, error: funnelScopeError } = await admin.from("rd_funnels")
+        .select("id,ad_account_id,rd_connection_id").in("id", funnelIds);
+      if (funnelScopeError) throw funnelScopeError;
+      const [authorizedConnections, authorizedAccounts] = await Promise.all([
+        admin.from("rd_account_connections").select("id").eq("workspace_id", workspace.id).eq("user_id", user.id),
+        admin.from("ad_accounts").select("id").eq("workspace_id", workspace.id),
+      ]);
+      if (authorizedConnections.error) throw authorizedConnections.error;
+      if (authorizedAccounts.error) throw authorizedAccounts.error;
+      const connectionIds = new Set((authorizedConnections.data || []).map((connection) => connection.id));
+      const workspaceAccountIds = new Set((authorizedAccounts.data || []).map((account) => account.id));
+      const authorizedIds = resolveAuthorizedFunnelIds({
+        funnels: authorizedFunnels || [],
+        connectionIds,
+        workspaceAccountIds,
+      });
+      if (funnelIds.some((id) => !authorizedIds.has(id))) return json({ error: "FUNNEL_SCOPE_NOT_AUTHORIZED" }, 403);
+    }
     let coverageRows: MetaSyncCoverageRow[] = [];
     if (startDate && endDate && accountIds.length) {
       const { data, error } = await admin.from("meta_sync_scope_state")
@@ -245,7 +265,8 @@ Deno.serve(async (req) => {
     const uniqueDeals = Array.from(new Map(scopedDeals.filter((deal) => deal.rd_deal_id).map((deal) => [`${deal.rd_connection_id || deal.ad_account_id}:${deal.rd_deal_id}`, deal])).values());
     const saleRows: any[] = [];
     for (let offset = 0; ; offset += 1000) {
-      let query = admin.from("sales").select("id,ad_account_id,rd_funnel_id,rd_deal_id,status,quantity,net_revenue,sale_date,source_provider,source_record_id,updated_at");
+      let query = admin.from("sales").select("id,workspace_id,ad_account_id,rd_funnel_id,rd_deal_id,status,quantity,net_revenue,sale_date,source_provider,source_record_id,updated_at")
+        .eq("workspace_id", workspace.id);
       if (accountIds.length && !funnelIds.length) query = query.in("ad_account_id", accountIds);
       if (startDate) query = query.gte("sale_date", startDate);
       if (endDate) query = query.lte("sale_date", endDate);
@@ -254,11 +275,7 @@ Deno.serve(async (req) => {
       saleRows.push(...(data || []));
       if (!data || data.length < 1000) break;
     }
-    const scopedSales = saleRows.filter((sale) => {
-      const directAccountMatch = Boolean(sale.ad_account_id && accountIds.includes(sale.ad_account_id));
-      const funnelMatch = Boolean(sale.rd_funnel_id && funnelIds.includes(sale.rd_funnel_id));
-      return funnelIds.length ? (sale.rd_funnel_id ? funnelMatch && (!sale.ad_account_id || directAccountMatch) : directAccountMatch) : directAccountMatch;
-    });
+    const scopedSales = resolveSalesScope({ workspaceId: workspace.id, funnelIds, accountIds, sales: saleRows });
     const uniqueSales = Array.from(new Map(scopedSales.map((sale) => [sale.source_provider && sale.source_record_id ? `${sale.source_provider}:${sale.source_record_id}` : sale.id, sale])).values());
     const dealByProviderId = new Map(uniqueDeals.map((deal) => [deal.rd_deal_id, deal]));
     const sellerMap = new Map<string, { sales: number; revenue: number }>();

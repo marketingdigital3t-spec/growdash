@@ -6,8 +6,8 @@ on:
       - main
   workflow_dispatch:
   schedule:
-    # GitHub Actions cron usa UTC: executa no minuto 17 a cada 3 horas.
-    - cron: "17 */3 * * *"
+    # GitHub Actions cron usa UTC: executa no minuto 17 a cada 2 horas.
+    - cron: "17 */2 * * *"
 
 # O bot não deve re-disparar a si mesmo: um push do próprio loop em main
 # gerava outro run, que podia gerar outro push, em ciclo. Pushes do bot são
@@ -75,9 +75,32 @@ jobs:
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
         run: npm run loop-engineering:detect
 
+      - name: Validate detection report for automatic repair
+        id: detect_report
+        if: steps.loop.outcome == 'failure'
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import { createAutomaticRemediationPlan } from './scripts/loop-engineering-auto-repair.mjs';
+          const path = 'reports/loop-engineering.json';
+          let eligible = false;
+          try {
+            const report = JSON.parse(fs.readFileSync(path, 'utf8'));
+            eligible = report?.mode === 'detect'
+              && Array.isArray(report.findings)
+              && report.findings.some((item) => typeof item?.signature === 'string'
+                && item.signature.length > 0
+                && createAutomaticRemediationPlan(item) !== null);
+          } catch {
+            eligible = false;
+          }
+          if (!eligible) console.log('Relatório de detecção ausente, inválido ou sem achado elegível; auto-repair bloqueado.');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${eligible}\n`);
+          NODE
+
       - name: Attempt deterministic repairs
         id: repair
-        if: steps.loop.outcome == 'failure'
+        if: steps.loop.outcome == 'failure' && steps.detect_report.outputs.eligible == 'true'
         continue-on-error: true
         env:
           LOOP_ENGINEERING_BACKEND_SCAN: "1"

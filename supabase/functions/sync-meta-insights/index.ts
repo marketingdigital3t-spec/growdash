@@ -6,6 +6,7 @@ import { classifySyncErrorCode, SYNC_ERROR_CODES } from "../../../src/lib/syncCo
 import { resolveAuthorizedAdAccounts } from "../_shared/adAccountAccess.ts";
 import { fetchSupabaseWithTimeout } from "../_shared/supabaseFetch.ts";
 import { secretsMatch } from "../_shared/secretsMatch.ts";
+import { fetchWithTimeout, remainingSyncTimeoutMs } from "../../../src/lib/syncReliabilityPolicy.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -131,6 +132,7 @@ Deno.serve(async (req) => {
     const requestedStartDate = body.startDate;
     const requestedEndDate = body.endDate;
     const syncStartedAt = new Date().toISOString();
+    const deadlineAt = Date.now() + META_SYNC_DEADLINE_MS;
     const graphVersion = Deno.env.get("META_GRAPH_API_VERSION") || "v25.0";
     const graphBase = `https://graph.facebook.com/${graphVersion}`;
 
@@ -363,6 +365,7 @@ Deno.serve(async (req) => {
             `${graphBase}/${metaAccountId}/campaigns?fields=id,name,objective,effective_status,daily_budget,lifetime_budget&filtering=${campaignStatusFilter}&access_token=${accessToken}&limit=200`,
             Number.POSITIVE_INFINITY,
             fastMode,
+            deadlineAt,
           );
         recordPagination(campaignsRes);
         if (campaignsRes.error) {
@@ -450,6 +453,7 @@ Deno.serve(async (req) => {
             `${graphBase}/${metaAccountId}/adsets?fields=id,name,campaign_id,daily_budget,effective_status,destination_type,optimization_goal&filtering=${adsetStatusFilter}&access_token=${accessToken}&limit=200`,
             Number.POSITIVE_INFINITY,
             fastMode,
+            deadlineAt,
           );
         recordPagination(adsetsRes);
         if (adsetsRes.error) {
@@ -509,6 +513,7 @@ Deno.serve(async (req) => {
             `${graphBase}/${metaAccountId}/ads?fields=id,name,adset_id,effective_status,creative{id,thumbnail_url,image_url}&filtering=${adStatusFilter}&access_token=${accessToken}&limit=200`,
             Number.POSITIVE_INFINITY,
             fastMode,
+            deadlineAt,
           );
         recordPagination(adsRes);
         if (adsRes.error) {
@@ -583,7 +588,7 @@ Deno.serve(async (req) => {
               break;
             }
             seenActivityPages.add(activitiesUrl);
-            const actData = await fetchMeta(activitiesUrl, 4, fastMode);
+            const actData = await fetchMeta(activitiesUrl, 4, fastMode, deadlineAt);
             if (actData.error) {
               const message = `Conta ${account.name} atividades: ${actData.error.message}`;
               errors.push(message);
@@ -680,6 +685,7 @@ Deno.serve(async (req) => {
             });
           },
           fastMode,
+          deadlineAt,
         );
         recordPagination(insightsRes, "insights");
         if (insightsRes.error) {
@@ -796,6 +802,7 @@ Deno.serve(async (req) => {
             `${graphBase}/${metaAccountId}/insights?fields=ad_id,ad_name,adset_id,campaign_id,spend,impressions,reach,clicks,inline_link_clicks,unique_inline_link_clicks,ctr,cpm,frequency,actions,action_values&level=ad&time_range=${encodeURIComponent(JSON.stringify({ since: startDate, until: endDate }))}${attributionParam}&action_report_time=impression&use_unified_attribution_setting=true${campaignFilter}&access_token=${accessToken}&limit=500`,
             Number.POSITIVE_INFINITY,
             fastMode,
+            deadlineAt,
           );
           aggregatePages = aggregateRes.pages || 0;
           recordPagination(aggregateRes, "insights fallback");
@@ -1039,6 +1046,7 @@ Deno.serve(async (req) => {
                   `${graphBase}/${adId}?fields=id,name,effective_status,creative{id,thumbnail_url,image_url},adset{id,name,campaign_id,effective_status,daily_budget,destination_type,optimization_goal},campaign{id,name,objective,effective_status}&access_token=${accessToken}`,
                   4,
                   fastMode,
+                  deadlineAt,
                 );
                 if (detail.error || !detail.id) continue;
                 const camp = detail.campaign;
@@ -1646,6 +1654,7 @@ Deno.serve(async (req) => {
               `${graphBase}/${metaAccountId}/insights?fields=campaign_id,spend,impressions,clicks,actions&level=campaign&breakdowns=${breakdown.apiBreakdowns}&time_increment=1&time_range=${encodeURIComponent(JSON.stringify({ since: breakdownStartDate, until: breakdownEndDate }))}${attributionParam}&action_report_time=impression&use_unified_attribution_setting=true&access_token=${accessToken}&limit=500`,
               Number.POSITIVE_INFINITY,
               fastMode,
+              deadlineAt,
             );
             recordPagination(bRes, `breakdown ${breakdown.type}`);
             if (bRes.error) {
@@ -1897,6 +1906,8 @@ Deno.serve(async (req) => {
 });
 
 const RETRYABLE_META_CODES = new Set([1, 2, 4, 17, 32, 613, 80004]);
+const META_SYNC_DEADLINE_MS = 120_000;
+const META_REQUEST_TIMEOUT_MS = 10_000;
 
 type MetaFetchResult = Record<string, any> & {
   error?: { message: string; code?: number; error_subcode?: number; is_transient?: boolean };
@@ -1904,24 +1915,24 @@ type MetaFetchResult = Record<string, any> & {
   __retryable?: boolean;
 };
 
-async function fetchMeta(url: string, maxAttempts = 4, fastMode = false): Promise<MetaFetchResult> {
+async function fetchMeta(url: string, maxAttempts = 4, fastMode = false, deadlineAt = Number.POSITIVE_INFINITY): Promise<MetaFetchResult> {
   const attempts = fastMode ? 1 : maxAttempts;
   // A fast snapshot skips the expensive catalog work, but the Graph API can
   // still need several seconds to answer a busy account. Six seconds caused
   // valid accounts to be marked failed before their snapshot could be read.
   // Keep the same bounded deadline as the regular request while the client
   // remains stale-while-revalidate.
-  const requestTimeoutMs = 10_000;
+  const requestTimeoutMs = META_REQUEST_TIMEOUT_MS;
+  if (Date.now() >= deadlineAt) return { error: { message: "Meta sync deadline exceeded", is_transient: true }, __retryable: true };
   let lastMessage = "Falha ao consultar a Graph API";
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const controller = new AbortController();
     // The Graph API occasionally leaves a request open when a token/account
     // is unhealthy. Without a per-request deadline the whole Edge Function
     // reaches the platform timeout and the browser only receives the opaque
     // "non-2xx" error. Return a structured partial result instead.
-    const requestTimeout = setTimeout(() => controller.abort(), requestTimeoutMs);
+    const timeoutMs = remainingSyncTimeoutMs(deadlineAt, requestTimeoutMs);
     try {
-      const response = await fetch(url, { signal: controller.signal });
+      const response = await fetchWithTimeout(url, {}, timeoutMs);
       const raw = await response.text();
       let payload: MetaFetchResult = {};
       try {
@@ -1934,7 +1945,7 @@ async function fetchMeta(url: string, maxAttempts = 4, fastMode = false): Promis
       if (response.ok && !payload.error) {
         if (usageDelay > 0) {
           console.log(`[meta-rate-limit] usage high; waiting ${usageDelay}ms before the next request`);
-          await sleep(usageDelay);
+          await sleep(Math.min(usageDelay, Math.max(1, deadlineAt - Date.now())));
         }
         return payload;
       }
@@ -1944,10 +1955,10 @@ async function fetchMeta(url: string, maxAttempts = 4, fastMode = false): Promis
       const retryable = response.status === 429 || response.status >= 500 || metaError.is_transient === true || RETRYABLE_META_CODES.has(code);
       lastMessage = metaError.message || `Meta retornou HTTP ${response.status}`;
 
-      if (retryable && attempt + 1 < attempts) {
+      if (retryable && attempt + 1 < attempts && Date.now() < deadlineAt) {
         const retryAfter = Number(response.headers.get("retry-after") || 0) * 1000;
         const exponential = 750 * (2 ** attempt) + Math.floor(Math.random() * 250);
-        const waitMs = Math.min(15_000, Math.max(retryAfter, exponential, usageDelay));
+        const waitMs = Math.min(15_000, Math.max(retryAfter, exponential, usageDelay), Math.max(1, deadlineAt - Date.now()));
         console.log(`[meta-rate-limit] retryable response; waiting ${waitMs}ms (attempt ${attempt + 1}/${maxAttempts})`);
         await sleep(waitMs);
         continue;
@@ -1957,13 +1968,11 @@ async function fetchMeta(url: string, maxAttempts = 4, fastMode = false): Promis
     } catch (error) {
       const timedOut = error instanceof DOMException && error.name === "AbortError";
       lastMessage = timedOut ? `A Meta não respondeu em ${requestTimeoutMs / 1000} segundos; o snapshot anterior foi preservado.` : error instanceof Error ? error.message : "Falha de rede ao consultar a Meta";
-      if (timedOut) return { error: { message: lastMessage, is_transient: true }, __retryable: true };
-      if (attempt + 1 < attempts) {
-        await sleep(750 * (2 ** attempt));
+      if (timedOut || Date.now() >= deadlineAt) return { error: { message: lastMessage, is_transient: true }, __retryable: true };
+      if (attempt + 1 < attempts && Date.now() < deadlineAt) {
+        await sleep(Math.min(750 * (2 ** attempt), Math.max(1, deadlineAt - Date.now())));
         continue;
       }
-    } finally {
-      clearTimeout(requestTimeout);
     }
   }
   return { error: { message: lastMessage, is_transient: true }, __retryable: true };
@@ -2001,7 +2010,7 @@ function metaUsageBackoffMs(headers: Headers): number {
 }
 
 // Segue paging.next até o fim, retornando erro estruturado sem expor token.
-async function fetchMetaPaginated(url: string, maxPages = Number.POSITIVE_INFINITY, fastMode = false): Promise<{
+async function fetchMetaPaginated(url: string, maxPages = Number.POSITIVE_INFINITY, fastMode = false, deadlineAt = Number.POSITIVE_INFINITY): Promise<{
   data: any[];
   pages: number;
   lastCursor?: string;
@@ -2019,6 +2028,9 @@ async function fetchMetaPaginated(url: string, maxPages = Number.POSITIVE_INFINI
   const seen = new Set<string>();
   let lastCursor: string | undefined;
   while (next && pages < maxPages) {
+    if (Date.now() >= deadlineAt) {
+      return { data: all, pages, lastCursor, error: "Meta sync deadline exceeded", retryable: true };
+    }
     // Protect against a malformed Graph paging cursor repeating forever while
     // still allowing arbitrarily large account/date ranges to fully drain.
     if (seen.has(next)) {
@@ -2026,7 +2038,7 @@ async function fetchMetaPaginated(url: string, maxPages = Number.POSITIVE_INFINI
       return { data: all, pages, lastCursor, repeatedCursor: true };
     }
     seen.add(next);
-    const res = await fetchMeta(next, 4, fastMode);
+    const res = await fetchMeta(next, 4, fastMode, deadlineAt);
     if (res.error) {
       return {
         data: all,
@@ -2060,8 +2072,10 @@ async function fetchMetaInsightsByAdaptiveRange(
   endDate: string,
   depth = 0,
   fastMode = false,
+  deadlineAt = Number.POSITIVE_INFINITY,
 ): Promise<Awaited<ReturnType<typeof fetchMetaPaginated>>> {
-  const result = await fetchMetaPaginated(url, Number.POSITIVE_INFINITY, fastMode);
+  if (Date.now() >= deadlineAt) return { data: [], pages: 0, error: "Meta sync deadline exceeded", retryable: true };
+  const result = await fetchMetaPaginated(url, Number.POSITIVE_INFINITY, fastMode, deadlineAt);
   const requiresSmallerRange = result.error && /reduce the amount of data|too much data/i.test(result.error);
   if (!requiresSmallerRange || startDate >= endDate || depth >= 16) return result;
 
@@ -2075,9 +2089,9 @@ async function fetchMetaInsightsByAdaptiveRange(
     rangedUrl.searchParams.set("time_range", JSON.stringify({ since, until }));
     return rangedUrl.toString();
   };
-  const left = await fetchMetaInsightsByAdaptiveRange(withRange(startDate, leftEnd), startDate, leftEnd, depth + 1, fastMode);
+  const left = await fetchMetaInsightsByAdaptiveRange(withRange(startDate, leftEnd), startDate, leftEnd, depth + 1, fastMode, deadlineAt);
   if (left.error || left.truncated || left.repeatedCursor) return left;
-  const right = await fetchMetaInsightsByAdaptiveRange(withRange(rightStartDate, endDate), rightStartDate, endDate, depth + 1, fastMode);
+  const right = await fetchMetaInsightsByAdaptiveRange(withRange(rightStartDate, endDate), rightStartDate, endDate, depth + 1, fastMode, deadlineAt);
   if (right.error || right.truncated || right.repeatedCursor) return { ...right, data: [...left.data, ...right.data], pages: left.pages + right.pages };
   return { data: [...left.data, ...right.data], pages: left.pages + right.pages };
 }
@@ -2121,19 +2135,21 @@ async function fetchMetaInsightsByMonthlyChunks(
   endDate: string,
   onProgress?: InsightChunkProgress,
   fastMode = false,
+  deadlineAt = Number.POSITIVE_INFINITY,
 ): Promise<Awaited<ReturnType<typeof fetchMetaPaginated>> & { chunksTotal?: number; chunksCompleted?: number }> {
   const chunks = monthChunks(startDate, endDate);
   if (chunks.length === 1) {
-    const result = await fetchMetaInsightsByAdaptiveRange(url, startDate, endDate, 0, fastMode);
+    const result = await fetchMetaInsightsByAdaptiveRange(url, startDate, endDate, 0, fastMode, deadlineAt);
     await onProgress?.(1, 1);
     return { ...result, chunksTotal: 1, chunksCompleted: 1 };
   }
 
   let completed = 0;
   const results = await mapWithConcurrency(chunks, 3, async (chunk) => {
+    if (Date.now() >= deadlineAt) return { data: [], pages: 0, error: "Meta sync deadline exceeded", retryable: true };
     const rangedUrl = new URL(url);
     rangedUrl.searchParams.set("time_range", JSON.stringify({ since: chunk.startDate, until: chunk.endDate }));
-    const result = await fetchMetaInsightsByAdaptiveRange(rangedUrl.toString(), chunk.startDate, chunk.endDate, 0, fastMode);
+    const result = await fetchMetaInsightsByAdaptiveRange(rangedUrl.toString(), chunk.startDate, chunk.endDate, 0, fastMode, deadlineAt);
     completed += 1;
     await onProgress?.(completed, chunks.length);
     return result;

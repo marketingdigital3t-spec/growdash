@@ -1,6 +1,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { inspectMetaToken } from "../_shared/metaToken.ts";
 import { fetchWithTimeout } from "../../../src/lib/syncReliabilityPolicy.ts";
+import { metaOAuthTokenExchangeErrorMessage } from "../../../src/lib/metaOauthCallbackErrors.ts";
+
+const oauthFailure = (message: string) => {
+  const correlationId = crypto.randomUUID().replace(/[^a-zA-Z0-9-]/g, "").slice(0, 24);
+  return `${message} (ID de correlação: ${correlationId})`;
+};
 
 const resultPage = (status: "success" | "error", message: string, accounts = 0) => {
   const appUrl = (Deno.env.get("GROWDASH_APP_URL") ?? "https://growdash.com.br").replace(/\/$/, "");
@@ -86,13 +92,19 @@ Deno.serve(async (req) => {
     const stateHash = await sha256(state);
     const { data: oauthState, error: stateError } = await admin
       .from("meta_oauth_states")
-      .select("state_hash, user_id, expires_at")
+      .select("state_hash, user_id, workspace_id, expires_at")
       .eq("state_hash", stateHash)
       .maybeSingle();
 
     // Consume immediately: a callback can never be replayed, even after an error.
-    if (oauthState) await admin.from("meta_oauth_states").delete().eq("state_hash", stateHash);
-    if (stateError || !oauthState || new Date(oauthState.expires_at).getTime() < Date.now()) {
+    if (oauthState) {
+      const { error: stateDeleteError } = await admin.from("meta_oauth_states").delete().eq("state_hash", stateHash);
+      if (stateDeleteError) {
+        console.error("Could not consume Meta OAuth state", stateDeleteError.code);
+        return resultPage("error", "Não foi possível validar esta tentativa. Inicie a conexão novamente.");
+      }
+    }
+    if (stateError || !oauthState || !oauthState.workspace_id || new Date(oauthState.expires_at).getTime() < Date.now()) {
       return resultPage("error", "Esta tentativa expirou ou já foi utilizada. Inicie a conexão novamente.");
     }
 
@@ -117,8 +129,8 @@ Deno.serve(async (req) => {
     const tokenResult = await tokenResponse.json().catch(() => ({}));
     if (!tokenResponse.ok || !tokenResult.access_token) {
       console.error("Meta short token exchange failed", tokenResult?.error?.code ?? tokenResponse.status);
-      const detail = tokenResult?.error?.message ? ` ${String(tokenResult.error.message)}` : "";
-      return resultPage("error", `A Meta não aceitou a troca do código de autorização.${detail}`);
+      const message = metaOAuthTokenExchangeErrorMessage(tokenResult?.error?.message);
+      return resultPage("error", message);
     }
 
     const longTokenUrl = new URL(`https://graph.facebook.com/${graphVersion}/oauth/access_token`);
@@ -134,13 +146,13 @@ Deno.serve(async (req) => {
 
     const tokenInspection = await inspectMetaToken(accessToken, appId, appSecret);
     if (!tokenInspection.isValid) {
-      return resultPage("error", tokenInspection.errorMessage || "A Meta não confirmou o novo token.");
+      return resultPage("error", oauthFailure("A Meta não confirmou o novo token."));
     }
     // `/me/adaccounts` is the canonical endpoint. For Meta Login for
     // Business, some users only expose assets through their Business Manager;
     // use the business-owned and client-owned collections as a safe fallback.
     const direct = await fetchPagedAccounts(graphVersion, "me/adaccounts", accessToken);
-    if (direct.error) console.warn("Meta direct ad accounts lookup failed; trying Business Manager assets", direct.error);
+    if (direct.error) console.warn("Meta direct ad accounts lookup failed; trying Business Manager assets");
 
     const accountsById = new Map<string, MetaAccount>();
     for (const account of direct.accounts) {
@@ -161,7 +173,7 @@ Deno.serve(async (req) => {
           for (const collection of ["owned_ad_accounts", "client_ad_accounts"]) {
             const page = await fetchPagedAccounts(graphVersion, `${business.id}/${collection}`, accessToken);
             if (page.error) {
-              console.warn("Meta business asset lookup skipped", business.id, collection, page.error);
+              console.warn("Meta business asset lookup skipped", business.id, collection);
               continue;
             }
             for (const account of page.accounts) {
@@ -181,33 +193,52 @@ Deno.serve(async (req) => {
         : "Nenhuma conta de anúncio acessível foi encontrada nesse perfil da Meta.");
     }
 
-    const { data: workspaceMembership } = await admin
+    const { data: workspaceMembership, error: membershipError } = await admin
       .from("workspace_members")
       .select("workspace_id")
       .eq("user_id", oauthState.user_id)
+      .eq("workspace_id", oauthState.workspace_id)
       .eq("status", "active")
-      .order("created_at", { ascending: true })
-      .limit(1)
       .maybeSingle();
+    if (membershipError) {
+      console.error("Could not validate Meta OAuth workspace membership", membershipError.code);
+      return resultPage("error", "Não foi possível validar o workspace ativo.");
+    }
+    if (!workspaceMembership) {
+      return resultPage("error", "O workspace ativo não está mais disponível para concluir a conexão.");
+    }
 
     let saved = 0;
     for (const account of accounts) {
       const rawId = String(account.account_id ?? account.id ?? "").replace(/^act_/, "").trim();
       if (!/^\d+$/.test(rawId)) continue;
       const accountId = `act_${rawId}`;
-      const { data: existingRows } = await admin
+      const { data: existingRows, error: existingError } = await admin
         .from("ad_accounts")
-        .select("id,connection_status,last_sync_success_at")
-        .eq("user_id", oauthState.user_id)
+        .select("id,user_id,workspace_id,connection_status,last_sync_success_at")
         .in("account_id", [accountId, rawId])
         .order("connection_status", { ascending: true })
         .order("updated_at", { ascending: false });
+      if (existingError) {
+        console.error("Could not inspect existing Meta account", accountId, existingError.code);
+        continue;
+      }
+      const existingWorkspaceRows = (existingRows || []).filter((row) => row.workspace_id && row.workspace_id !== oauthState.workspace_id);
+      const conflictingLegacyRows = (existingRows || []).filter((row) => !row.workspace_id && row.user_id !== oauthState.user_id);
+      if (existingWorkspaceRows.length > 0 || conflictingLegacyRows.length > 0) {
+        return resultPage("error", "Uma conta Meta já está vinculada a outro workspace ou usuário.");
+      }
+      // A legacy account may be adopted only by its owner. Never re-home a
+      // row owned by another user just because its workspace_id is still null.
       // Prefer an already active canonical row; otherwise reuse the newest
-      // legacy row instead of inserting another copy on every OAuth refresh.
-      const existing = (existingRows || []).sort((a, b) => Number(b.connection_status !== "disconnected") - Number(a.connection_status !== "disconnected"))[0];
+      // eligible legacy row instead of inserting another copy on every OAuth refresh.
+      const eligibleExisting = (existingRows || []).filter((row) =>
+        row.workspace_id === oauthState.workspace_id || (!row.workspace_id && row.user_id === oauthState.user_id));
+      eligibleExisting.sort((a, b) => Number(b.connection_status !== "disconnected") - Number(a.connection_status !== "disconnected"));
+      const existing = eligibleExisting[0];
       const values = {
         user_id: oauthState.user_id,
-        workspace_id: workspaceMembership?.workspace_id ?? null,
+        workspace_id: oauthState.workspace_id,
         account_id: accountId,
         provider_account_id: rawId,
         name: String(account.name ?? accountId).slice(0, 255),
@@ -247,8 +278,7 @@ Deno.serve(async (req) => {
     }
 
     if (saved === 0) {
-      const directDiagnostic = direct.error ? ` consulta direta: ${direct.error}` : " consulta direta sem contas";
-      return resultPage("error", `A Meta não retornou contas de anúncio utilizáveis para este usuário.${directDiagnostic}`);
+      return resultPage("error", oauthFailure("A Meta não retornou contas de anúncio utilizáveis para este usuário."));
     }
     const tokenValidity = tokenInspection.expiresAt
       ? new Date(tokenInspection.expiresAt).toLocaleDateString("pt-BR")
@@ -257,7 +287,7 @@ Deno.serve(async (req) => {
         : "validade não informada pela Meta";
     return resultPage("success", `${saved} conta${saved === 1 ? "" : "s"} de anúncio importada${saved === 1 ? "" : "s"}. Token: ${tokenValidity}.`, saved);
   } catch (error) {
-    console.error("meta-oauth-callback", error);
-    return resultPage("error", "Ocorreu uma falha interna ao concluir a conexão.");
+    console.error("meta-oauth-callback", error instanceof Error ? error.name : "unknown");
+    return resultPage("error", oauthFailure("Ocorreu uma falha interna ao concluir a conexão."));
   }
 });

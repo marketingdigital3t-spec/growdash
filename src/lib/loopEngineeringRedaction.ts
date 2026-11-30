@@ -1,20 +1,42 @@
 const SENSITIVE_KEY = /authorization|cookie|token|secret|password|passwd|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|session/i;
-const SENSITIVE_QUERY = /^(access_token|refresh_token|token|code|secret|api_key|apikey|signature)$/i;
+const SENSITIVE_QUERY = /^(access[_-]?token|refresh[_-]?token|token|code|secret|client[_-]?secret|clientSecret|api[_-]?key|apiKey|apikey|key|signature|session|cookie|password|passwd)$/i;
 
-function redactString(value: string) {
-  let output = value
-    .replace(/Bearer\s+[^\s,;]+/gi, "Bearer [REDACTED]")
-    .replace(/(password|passwd|secret|token|api[_-]?key)\s*[=:]\s*[^\s,;&]+/gi, "$1=[REDACTED]");
+function redactUrl(value: string): string {
+  const protocolRelative = value.startsWith("//");
+  let url: URL;
   try {
-    const url = new URL(output);
-    for (const key of Array.from(url.searchParams.keys())) {
-      if (SENSITIVE_QUERY.test(key)) url.searchParams.set(key, "[REDACTED]");
-    }
-    output = url.toString();
+    url = new URL(value, protocolRelative ? "http://redaction.invalid" : undefined);
   } catch {
-    // Plain log lines are handled by the replacements above.
+    return value;
   }
-  return output;
+  for (const key of Array.from(url.searchParams.keys())) {
+    if (SENSITIVE_QUERY.test(key)) url.searchParams.set(key, "[REDACTED]");
+  }
+  if (protocolRelative) return `//${url.host}${url.pathname}${url.search}${url.hash}`;
+  return url.toString();
+}
+
+function redactString(value: string): string {
+  let output = value
+    .replace(/(authorization\s*:\s*)Bearer\s+[^\s,;]+/gi, "$1Bearer [REDACTED]")
+    .replace(/(cookie\s*:\s*)[^\s,;]+/gi, "$1[REDACTED]")
+    .replace(/Bearer\s+(?!\[REDACTED\])[^\s,;]+/gi, "Bearer [REDACTED]")
+    .replace(/((?:cookie|session|password|passwd|secret|client[_-]?secret|clientSecret|token|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|api[_-]?key|apiKey|key)\s*[:=]\s*)([^\s,;&]+)/gi, "$1[REDACTED]")
+    .replace(/(["'](?:authorization|cookie|session|password|passwd|secret|client[_-]?secret|clientSecret|token|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|api[_-]?key|apiKey|key)["']\s*:\s*)["'][^"']*["']/gi, "$1\"[REDACTED]\"");
+
+  try {
+    const parsed = JSON.parse(output) as unknown;
+    if (parsed && typeof parsed === "object") return JSON.stringify(sanitizeOutput(parsed));
+  } catch {
+    // Continue with plain text and URL redaction.
+  }
+
+  return output
+    .replace(/\b(?:client[_-]?secret|clientSecret|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|token|secret|api[_-]?key|apiKey|apikey|key|signature)=([^&\s]+)/gi, (match) => {
+      const separator = match.indexOf("=");
+      return `${match.slice(0, separator)}=[REDACTED]`;
+    })
+    .replace(/(?:https?:)?\/\/[^\s"']+/gi, (match) => redactUrl(match));
 }
 
 export function sanitizeOutput<T>(value: T): T {
@@ -23,8 +45,7 @@ export function sanitizeOutput<T>(value: T): T {
   if (value && typeof value === "object") {
     const result: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      if (SENSITIVE_KEY.test(key)) continue;
-      result[key] = sanitizeOutput(item);
+      result[key] = SENSITIVE_KEY.test(key) ? "[REDACTED]" : sanitizeOutput(item);
     }
     return result as T;
   }

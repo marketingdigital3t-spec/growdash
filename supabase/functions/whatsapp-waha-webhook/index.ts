@@ -47,7 +47,8 @@ Deno.serve(async (req) => {
   // ID precisa ser determinístico: randomUUID() nunca colide, então cada
   // reentrega virava evento novo; usar só payload.event colide entre eventos
   // distintos e descarta mensagem válida. O hash do corpo resolve os dois casos.
-  const eventId = String(payload.id || payload.payload?.id || payload.payload?.messageId || "").trim() || `waha-${payloadHash}`;
+  const providerEventId = String(payload.id || payload.payload?.id || payload.payload?.messageId || "").trim();
+  const eventId = providerEventId ? `waha:${sessionName}:${providerEventId}` : `waha:${sessionName}:${payloadHash}`;
   const { error: eventError } = await admin.from("whatsapp_webhook_events").insert({ workspace_id: number.workspace_id, provider: "waha", external_event_id: eventId, event_type: String(payload.event || "message"), payload_sha256: payloadHash, payload, status: "received" });
   let retryingExisting = false;
   if (eventError?.code === "23505") {
@@ -58,13 +59,15 @@ Deno.serve(async (req) => {
   }
   if (eventError && !retryingExisting) return json({ error: eventError.message, retryable: true }, 503);
   if (!String(payload.event || "").includes("message") && payload.event !== "message") {
-    await admin.from("whatsapp_webhook_events").update({ status: "ignored", processed_at: new Date().toISOString() }).eq("provider", "waha").eq("external_event_id", eventId);
-    await admin.from("whatsapp_numbers").update({ status: payload.event === "session.status" && payload.payload?.status === "WORKING" ? "connected" : undefined, last_webhook_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", number.id);
+    const { error: ignoredEventError } = await admin.from("whatsapp_webhook_events").update({ status: "ignored", processed_at: new Date().toISOString() }).eq("provider", "waha").eq("external_event_id", eventId);
+    const { error: numberUpdateError } = await admin.from("whatsapp_numbers").update({ status: payload.event === "session.status" && payload.payload?.status === "WORKING" ? "connected" : undefined, last_webhook_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", number.id);
+    if (ignoredEventError || numberUpdateError) return json({ error: "Evento não confirmado", retryable: true }, 503);
     return json({ received: true, ignored: "non_message" });
   }
   const message = (payload.payload || payload) as Record<string, unknown>;
   if (isWahaSelfMessage(message, payload.me?.id)) {
-    await admin.from("whatsapp_webhook_events").update({ status: "ignored", processed_at: new Date().toISOString() }).eq("provider", "waha").eq("external_event_id", eventId);
+    const { error: ignoredEventError } = await admin.from("whatsapp_webhook_events").update({ status: "ignored", processed_at: new Date().toISOString() }).eq("provider", "waha").eq("external_event_id", eventId);
+    if (ignoredEventError) return json({ error: "Evento não confirmado", retryable: true }, 503);
     return json({ received: true, ignored: "from_me" });
   }
   const from = String((message.from || (message._data as any)?.from || "")).replace(/@c\.us$/, "");
@@ -76,7 +79,11 @@ Deno.serve(async (req) => {
   if (conversationError || !conversation) return json({ error: conversationError?.message || "Conversa não criada" }, 500);
   const { error: messageError } = await admin.from("whatsapp_messages").upsert({ workspace_id: number.workspace_id, conversation_id: conversation.id, wamid: id, direction: "inbound", message_type: String(message.type || "text"), body, raw: message, sent_at: new Date().toISOString() }, { onConflict: "wamid" });
   if (messageError) return json({ error: messageError.message }, 500);
-  await scheduleWhatsAppFollowups(admin, { workspaceId: number.workspace_id, whatsappNumberId: number.id, conversationId: conversation.id, agentId: number.agent_id, inboundAt: new Date().toISOString() });
+  const { error: followupError } = await scheduleWhatsAppFollowups(admin, { workspaceId: number.workspace_id, whatsappNumberId: number.id, conversationId: conversation.id, agentId: number.agent_id, inboundAt: new Date().toISOString() });
+  if (followupError) {
+    await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: followupError.message }).eq("provider", "waha").eq("external_event_id", eventId);
+    return json({ error: "Follow-ups indisponíveis", retryable: true }, 503);
+  }
   const { data: automations, error: automationsError } = await admin.from("growdash_automations").select("id,status,trigger_type,trigger_config,workflow_definition").eq("workspace_id", number.workspace_id).eq("status", "active");
   if (automationsError) return json({ error: "Automações indisponíveis", error_code: "WHATSAPP_AUTOMATIONS_UNAVAILABLE" }, 503);
   const internalSecret = Deno.env.get("AUTOMATION_INTERNAL_SECRET") || "";
@@ -84,13 +91,26 @@ Deno.serve(async (req) => {
   for (const automation of matchingWorkflowAutomations(automations || [], { type: "whatsapp_message", id, text: body || "", whatsapp_number_id: number.id, phone_number_id: number.waha_session_name, from })) {
     if (internalSecret.length < 24) continue;
     const response = await fetchWithTimeout(`${Deno.env.get("SUPABASE_URL")}/functions/v1/workflow-execute`, { method: "POST", headers: { "Content-Type": "application/json", "x-growdash-automation-secret": internalSecret }, body: JSON.stringify({ workflow_id: automation.id, mode: "webhook", input: { type: "whatsapp_message", id, text: body, whatsapp_number_id: number.id, ad_account_id: number.ad_account_id, from, raw: message }, idempotency_key: `waha:${automation.id}:${id}` }) }, 15_000);
-    results.push({ automation_id: automation.id, status: response.ok ? "processed" : "failed" });
+    if (!response.ok) {
+      await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: `Workflow ${response.status}` }).eq("provider", "waha").eq("external_event_id", eventId);
+      return json({ error: "Automação indisponível", retryable: true }, 503);
+    }
+    results.push({ automation_id: automation.id, status: "processed" });
   }
   if (number.mode !== "human" && number.agent_id) {
     const response = await fetchWithTimeout(`${Deno.env.get("SUPABASE_URL")}/functions/v1/whatsapp-agent-reply`, { method: "POST", headers: { "Content-Type": "application/json", "x-growdash-internal-secret": Deno.env.get("AUTOMATION_INTERNAL_SECRET") || "" }, body: JSON.stringify({ conversation_id: conversation.id, trigger_message_id: id }) }, 15_000);
-    results.push({ agent: response.ok ? "queued" : "failed" });
+    if (!response.ok) {
+      await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: `Agent ${response.status}` }).eq("provider", "waha").eq("external_event_id", eventId);
+      return json({ error: "Agente indisponível", retryable: true }, 503);
+    }
+    results.push({ agent: "queued" });
   }
-  await admin.from("whatsapp_webhook_events").update({ status: "processed", processed_at: new Date().toISOString() }).eq("provider", "waha").eq("external_event_id", eventId);
-  await admin.from("whatsapp_numbers").update({ status: "connected", last_webhook_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", number.id);
+  const { error: numberUpdateError } = await admin.from("whatsapp_numbers").update({ status: "connected", last_webhook_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", number.id);
+  if (numberUpdateError) {
+    await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: "Número não atualizado" }).eq("provider", "waha").eq("external_event_id", eventId);
+    return json({ error: "Número não atualizado", retryable: true }, 503);
+  }
+  const { error: eventProcessedError } = await admin.from("whatsapp_webhook_events").update({ status: "processed", processed_at: new Date().toISOString() }).eq("provider", "waha").eq("external_event_id", eventId);
+  if (eventProcessedError) return json({ error: "Evento não confirmado", retryable: true }, 503);
   return json({ received: true, conversation_id: conversation.id, results });
 });

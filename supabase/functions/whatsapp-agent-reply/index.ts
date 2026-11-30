@@ -32,6 +32,76 @@ async function sendMessage(number: Record<string, unknown>, to: string, text: st
   return String(payload.messages?.[0]?.id || crypto.randomUUID());
 }
 
+async function deliverAndPersistMessage(admin: any, conversation: Record<string, any>, number: Record<string, unknown>, to: string, text: string, idempotencyKey: string) {
+  const key = `agent-reply:${conversation.id}:${idempotencyKey}`;
+  const { data: existing, error: lookupError } = await admin
+    .from("whatsapp_messages")
+    .select("id,wamid,status")
+    .contains("raw", { agent_reply_idempotency_key: key })
+    .maybeSingle();
+  if (lookupError) return { error: "Não foi possível reconciliar o envio anterior." };
+  if (existing) {
+    return existing.status === "sent"
+      ? { providerMessageId: String(existing.wamid) }
+      : { error: "O envio anterior está pendente de reconciliação." };
+  }
+
+  const intentWamid = key;
+  const { data: intent, error: intentError } = await admin
+    .from("whatsapp_messages")
+    .insert({
+      workspace_id: conversation.workspace_id,
+      conversation_id: conversation.id,
+      wamid: intentWamid,
+      direction: "outbound",
+      message_type: "text",
+      body: text,
+      status: "sending",
+      raw: { agent_reply_idempotency_key: key },
+    })
+    .select("id")
+    .maybeSingle();
+  if (intentError || !intent) {
+    const { data: racedIntent, error: raceLookupError } = await admin
+      .from("whatsapp_messages")
+      .select("wamid,status")
+      .contains("raw", { agent_reply_idempotency_key: key })
+      .maybeSingle();
+    if (raceLookupError || !racedIntent) return { error: "Não foi possível registrar a intenção de envio." };
+    return racedIntent.status === "sent"
+      ? { providerMessageId: String(racedIntent.wamid) }
+      : { error: "O envio concorrente está pendente de reconciliação." };
+  }
+
+  let providerMessageId: string;
+  try {
+    providerMessageId = await sendMessage(number, to, text);
+  } catch {
+    await admin.from("whatsapp_messages").update({ status: "uncertain" }).eq("id", intent.id);
+    return { error: "O resultado do envio está incerto; reconciliação necessária." };
+  }
+
+  const { data: persisted, error: persistError } = await admin
+    .from("whatsapp_messages")
+    .update({ wamid: providerMessageId, status: "sent", raw: { agent_reply_idempotency_key: key, provider_message_id: providerMessageId } })
+    .eq("id", intent.id)
+    .select("id")
+    .maybeSingle();
+  if (persistError || !persisted) {
+    const { data: reconciled, error: reconcileError } = await admin
+      .from("whatsapp_messages")
+      .select("wamid,status")
+      .eq("conversation_id", conversation.id)
+      .eq("wamid", providerMessageId)
+      .maybeSingle();
+    if (reconcileError || !reconciled || reconciled.status !== "sent") {
+      await admin.from("whatsapp_messages").update({ status: "uncertain" }).eq("id", intent.id);
+      return { error: "O provedor aceitou a mensagem, mas a persistência está incerta." };
+    }
+  }
+  return { providerMessageId };
+}
+
 async function claimHandoff(admin: any, conversationId: string, summary: string) {
   const { data, error } = await admin
     .from("whatsapp_conversations")
@@ -78,11 +148,13 @@ Deno.serve(async (req) => {
   if (isRanniely && triggerMessage && isWhatsAppImage(triggerMessage.message_type, triggerMessage.raw)) {
     const summary = buildRannielyMediaHandoffSummary(String(triggerMessage.id || triggerMessageId));
     if (!await claimHandoff(admin, conversation.id, summary)) return json({ skipped: true, reason: "handoff_requested" });
-    const providerMessageId = await sendMessage(number, conversation.wa_contact_id, RANNIELY_MEDIA_ACK);
-    await admin.from("whatsapp_messages").insert({ workspace_id: conversation.workspace_id, conversation_id: conversation.id, wamid: providerMessageId, direction: "outbound", message_type: "text", body: RANNIELY_MEDIA_ACK, status: "sent" });
-    await admin.from("whatsapp_conversations").update({ last_outbound_at: new Date().toISOString(), last_message_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", conversation.id);
-    await cancelWhatsAppFollowups(admin, conversation.id);
-    return json({ handoff: true, media: true, sent: true, summary, provider_message_id: providerMessageId });
+    const delivery = await deliverAndPersistMessage(admin, conversation, number, conversation.wa_contact_id, RANNIELY_MEDIA_ACK, `media:${String(triggerMessage.id || triggerMessageId)}`);
+    if (delivery.error) return json({ handoff: true, media: true, sent: false, status: "uncertain", summary, error: delivery.error }, 503);
+    const { error: conversationError } = await admin.from("whatsapp_conversations").update({ last_outbound_at: new Date().toISOString(), last_message_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", conversation.id);
+    if (conversationError) return json({ handoff: true, media: true, sent: false, status: "uncertain", summary, provider_message_id: delivery.providerMessageId }, 503);
+    const { error: followupError } = await cancelWhatsAppFollowups(admin, conversation.id);
+    if (followupError) return json({ handoff: true, media: true, sent: false, status: "uncertain", summary, provider_message_id: delivery.providerMessageId }, 503);
+    return json({ handoff: true, media: true, sent: true, summary, provider_message_id: delivery.providerMessageId });
   }
   const key = Deno.env.get("AI_API_KEY") || Deno.env.get("OPENAI_API_KEY");
   if (!key) return json({ error: "AI_API_KEY não configurada" }, 503);
@@ -124,20 +196,24 @@ Deno.serve(async (req) => {
       return json({ handoff: true, summary: handoffSummary });
     }
     if (!await claimHandoff(admin, conversation.id, handoffSummary)) return json({ skipped: true, reason: "handoff_requested" });
-    const providerMessageId = await sendMessage(number, conversation.wa_contact_id, RANNIELY_HANDOFF_ACK);
-    await admin.from("whatsapp_messages").insert({ workspace_id: conversation.workspace_id, conversation_id: conversation.id, wamid: providerMessageId, direction: "outbound", message_type: "text", body: RANNIELY_HANDOFF_ACK, status: "sent" });
-    await admin.from("whatsapp_conversations").update({ last_outbound_at: new Date().toISOString(), last_message_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", conversation.id);
-    await cancelWhatsAppFollowups(admin, conversation.id);
-    return json({ handoff: true, summary: handoffSummary, provider_message_id: providerMessageId });
+    const delivery = await deliverAndPersistMessage(admin, conversation, number, conversation.wa_contact_id, RANNIELY_HANDOFF_ACK, `handoff:${handoffSummary}`);
+    if (delivery.error) return json({ handoff: true, sent: false, status: "uncertain", summary: handoffSummary, error: delivery.error }, 503);
+    const { error: conversationError } = await admin.from("whatsapp_conversations").update({ last_outbound_at: new Date().toISOString(), last_message_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", conversation.id);
+    if (conversationError) return json({ handoff: true, sent: false, status: "uncertain", summary: handoffSummary, provider_message_id: delivery.providerMessageId }, 503);
+    const { error: followupError } = await cancelWhatsAppFollowups(admin, conversation.id);
+    if (followupError) return json({ handoff: true, sent: false, status: "uncertain", summary: handoffSummary, provider_message_id: delivery.providerMessageId }, 503);
+    return json({ handoff: true, summary: handoffSummary, provider_message_id: delivery.providerMessageId });
   }
   const parts = splitWhatsAppReply(text);
   if (!parts.length) return json({ error: "O agente não retornou texto" }, 502);
   const providerMessageIds: string[] = [];
-  for (const part of parts) {
-    const providerMessageId = await sendMessage(number, conversation.wa_contact_id, part);
-    providerMessageIds.push(providerMessageId);
-    await admin.from("whatsapp_messages").insert({ workspace_id: conversation.workspace_id, conversation_id: conversation.id, wamid: providerMessageId, direction: "outbound", message_type: "text", body: part, status: "sent" });
+  for (const [index, part] of parts.entries()) {
+    const triggerKey = String(triggerMessage?.id || triggerMessageId || "unknown-trigger");
+    const delivery = await deliverAndPersistMessage(admin, conversation, number, conversation.wa_contact_id, part, `reply:${triggerKey}:${index}:${parts.length}`);
+    if (delivery.error) return json({ sent: false, status: "uncertain", provider_message_ids: providerMessageIds, error: delivery.error }, 503);
+    providerMessageIds.push(delivery.providerMessageId!);
   }
-  await admin.from("whatsapp_conversations").update({ last_outbound_at: new Date().toISOString(), last_message_at: new Date().toISOString(), unread_count: 0, updated_at: new Date().toISOString() }).eq("id", conversation.id);
+  const { error: conversationError } = await admin.from("whatsapp_conversations").update({ last_outbound_at: new Date().toISOString(), last_message_at: new Date().toISOString(), unread_count: 0, updated_at: new Date().toISOString() }).eq("id", conversation.id);
+  if (conversationError) return json({ sent: false, status: "uncertain", provider_message_ids: providerMessageIds, error: "A mensagem foi persistida, mas não foi possível atualizar a conversa." }, 503);
   return json({ sent: true, provider_message_ids: providerMessageIds });
 });

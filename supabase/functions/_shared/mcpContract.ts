@@ -1,4 +1,6 @@
 export const CRM_LEAD_STATUSES = ["new", "contacted", "qualified", "opportunity", "won", "lost", "archived"] as const;
+export const MCP_META_TRAFFIC_CONTRACT_VERSION = 2;
+export { validateMcpMetaTrafficScope } from "../../../src/lib/mcpWorkspaceScope.ts";
 
 export function isValidCivilDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

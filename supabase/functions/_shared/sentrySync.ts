@@ -13,13 +13,55 @@ type SentryContext = {
   recordsUpserted?: number | null;
 };
 
+const SENSITIVE_FIELD = /^(?:authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token|api[_-]?key|client[_-]?secret|code|state|signed_request|token|key|secret|password)$/i;
+
+function redactSentryString(value: string) {
+  return value
+    .replace(/https?:\/\/[^\s]+/gi, (match) => {
+      try {
+        const url = new URL(match);
+        if (url.username) url.username = "redacteduser";
+        if (url.password) url.password = "redactedpassword";
+        for (const key of [...url.searchParams.keys()]) {
+          if (SENSITIVE_FIELD.test(key)) url.searchParams.set(key, "[REDACTED]");
+        }
+        if (url.hash) {
+          const fragment = new URLSearchParams(url.hash.slice(1));
+          for (const key of [...fragment.keys()]) {
+            if (SENSITIVE_FIELD.test(key)) fragment.set(key, "[REDACTED]");
+          }
+          url.hash = fragment.toString();
+        }
+        return url.toString();
+      } catch {
+        return match;
+      }
+    })
+    .replace(/(?:authorization)\s*:\s*[^,;\n]+/gi, "Authorization: [REDACTED]")
+    .replace(/(?:set-cookie|cookie)\s*:\s*[^\n]+/gi, (match) => `${match.slice(0, match.indexOf(":") + 1)} [REDACTED]`)
+    .replace(/([?&](?:access[_-]?token|refresh[_-]?token|api[_-]?key|client[_-]?secret|code|state|signed_request|token|key|secret)=)[^&\s#]+/gi, "$1[REDACTED]")
+    .replace(/(\b(?:access[_-]?token|refresh[_-]?token|api[_-]?key|client[_-]?secret|signed_request|code|state|token|key|secret|password)\s*[=:]\s*)[^\s,;&]+/gi, "$1[REDACTED]")
+    .replace(/\bBearer\s+[^\s]+/gi, "Bearer [REDACTED]")
+    .replace(/(?<![/:])(?<![\w])([\w.+-]+@[\w.-]+\.[A-Za-z]{2,})/g, "[REDACTED_EMAIL]");
+}
+
+function redactSentryValue(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (typeof value === "string") return redactSentryString(value);
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return "[REDACTED]";
+  seen.add(value);
+  if (Array.isArray(value)) return value.map((item) => redactSentryValue(item, seen));
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+    key,
+    SENSITIVE_FIELD.test(key) ? "[REDACTED]" : redactSentryValue(item, seen),
+  ]));
+}
+
 export function sanitizeSentryErrorMessage(value: unknown, maxLength = 1_000) {
-  return String(value instanceof Error ? value.message : value ?? "")
-    .replace(/Bearer\s+[^\s]+/gi, "Bearer [REDACTED]")
-    .replace(/([?&](?:access_token|token|key|secret)=)[^&\s]+/gi, "$1[REDACTED]")
-    .replace(/((?:access[_-]?token|refresh[_-]?token|api[_-]?key|token|key|secret|password)\s*[=:]\s*)[^\s,;&]+/gi, "$1[REDACTED]")
-    .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[REDACTED_EMAIL]")
-    .slice(0, Math.max(100, maxLength));
+  const source = value instanceof Error ? value.message : value;
+  const redacted = typeof source === "string" ? redactSentryString(source) : redactSentryValue(source);
+  const serialized = typeof redacted === "string" ? redacted : JSON.stringify(redacted) ?? "";
+  return serialized.slice(0, Math.max(100, maxLength));
 }
 
 export function parseSentryDsn(value: string) {

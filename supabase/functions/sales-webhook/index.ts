@@ -45,15 +45,29 @@ Deno.serve(async (req) => {
     // idempotência precisa distinguir os eventos pelo payload, não bloquear
     // todos os estados futuros apenas porque compartilham o número do pedido.
     const { error: eventError } = await admin.from("sales_webhook_events").insert({ integration_id: integration.id, provider_event_id: recordId, event_type: eventType || null, payload_sha256: digest });
-    if (eventError?.code === "23505") return json({ ok: true, duplicate: true });
-    if (eventError) throw eventError;
+    if (eventError?.code === "23505") {
+      // A previous attempt can have failed after inserting the idempotency row.
+      // Only a processed row is a duplicate; an unprocessed row must be retried.
+      const { data: priorEvent, error: priorEventError } = await admin
+        .from("sales_webhook_events")
+        .select("processed_at")
+        .eq("integration_id", integration.id)
+        .eq("payload_sha256", digest)
+        .maybeSingle();
+      if (priorEventError) throw priorEventError;
+      if (priorEvent?.processed_at) return json({ ok: true, duplicate: true });
+    } else if (eventError) {
+      throw eventError;
+    }
     const normalized = normalize(payload, eventType);
     const { data: existing } = await admin.from("sales").select("id").eq("user_id", integration.user_id).eq("source_provider", sourceProvider).eq("source_record_id", recordId).maybeSingle();
     if (normalized.gross === null) return json({ error: "Evento sem valor financeiro válido", error_code: "SALE_AMOUNT_UNAVAILABLE" }, 422);
     const sale = { user_id: integration.user_id, sale_date: normalized.saleDate, gross_revenue: normalized.gross, net_revenue: normalized.net, tax_amount: 0, refund_amount: normalized.refunded ? normalized.gross : 0, chargeback_amount: normalized.chargeback ? normalized.gross : 0, payment_method: normalized.payment, payment_method_source: "webhook", status: normalized.status, quantity: normalized.quantity, contact_name: normalized.name || null, contact_email: normalized.email || null, contact_phone: normalized.phone || null, rd_product_name: normalized.product || null, source_provider: sourceProvider, source_record_id: recordId, source_closed_at: new Date().toISOString(), notes: `Webhook ${sourceProvider}` };
     const result = existing ? await admin.from("sales").update(sale).eq("id", existing.id) : await admin.from("sales").insert(sale);
     if (result.error) throw result.error;
-    await admin.from("sales_webhook_events").update({ processed_at: new Date().toISOString() }).eq("integration_id", integration.id).eq("provider_event_id", recordId);
+    await admin.from("sales_webhook_events").update({ processed_at: new Date().toISOString() })
+      .eq("integration_id", integration.id)
+      .eq("payload_sha256", digest);
     return json({ ok: true, sale_status: normalized.status });
   } catch (error) {
     console.error("sales-webhook", error instanceof Error ? error.name : "unknown_error");

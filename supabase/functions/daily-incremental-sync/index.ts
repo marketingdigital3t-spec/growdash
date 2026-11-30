@@ -3,7 +3,7 @@ import { listAuthorizedRDConnections } from "../_shared/rdConnection.ts";
 import { resolveMetaLookbackDateRange } from "../_shared/metaLookbackWindow.ts";
 import { markDeferredMetaAccountCoverage, selectMetaAccountSyncBatch } from "../_shared/metaSyncBatch.ts";
 import { finishSyncExecution, startSyncExecution } from "../_shared/syncExecution.ts";
-import { buildLeadSyncWindow, selectRotatingRDSyncTargets } from "../../../src/lib/syncReliabilityPolicy.ts";
+import { buildLeadSyncWindow, remainingSyncTimeoutMs, selectRotatingRDSyncTargets } from "../../../src/lib/syncReliabilityPolicy.ts";
 import { fetchSupabaseWithTimeout } from "../_shared/supabaseFetch.ts";
 import { fetchWithTimeout } from "../../../src/lib/syncReliabilityPolicy.ts";
 
@@ -17,6 +17,7 @@ const META_ACCOUNT_CONCURRENCY = 4;
 // The Supabase gateway has a 150s idle limit. Four independent RD workers
 // balance startup pressure while keeping the bounded batch within that limit.
 const RD_CONNECTION_CONCURRENCY = 4;
+const DAILY_SYNC_DEADLINE_MS = 140_000;
 
 type FunctionResult = {
   ok: boolean;
@@ -90,16 +91,35 @@ function isIsoDate(value: unknown): value is string {
     Number.isFinite(Date.parse(`${value}T00:00:00-03:00`));
 }
 
+// Scoped secret used by internal functions that authenticate with the cron
+// secret instead of the master service role key. The database ledger is the
+// source of truth; the environment variable is the fallback.
+async function resolveInternalCronSecret(admin: { schema: (schema: string) => { from: (table: string) => any } }): Promise<string> {
+  const { data } = await admin.schema("private").from("daily_incremental_sync_config").select("cron_secret").eq("singleton", true).maybeSingle();
+  return String(data?.cron_secret || Deno.env.get("CRON_SECRET") || "");
+}
+
 async function callFunction(
   baseUrl: string,
   serviceKey: string,
   functionName: string,
   body: Record<string, unknown>,
   timeoutMs = 45_000,
+  internalCronSecret = "",
+  deadlineAt = Number.POSITIVE_INFINITY,
 ): Promise<FunctionResult> {
   const startedAt = Date.now();
+  const effectiveTimeoutMs = remainingSyncTimeoutMs(deadlineAt, timeoutMs, startedAt);
+  if (startedAt >= deadlineAt) {
+    return {
+      ok: false,
+      status: 408,
+      durationMs: 0,
+      body: { error: "Ciclo de sincronização excedeu o deadline; execução adiada." },
+    };
+  }
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const timeout = setTimeout(() => controller.abort(), effectiveTimeoutMs);
   try {
     const response = await fetchWithTimeout(`${baseUrl}/functions/v1/${functionName}`, {
       method: "POST",
@@ -107,10 +127,14 @@ async function callFunction(
         "Authorization": `Bearer ${serviceKey}`,
         "apikey": serviceKey,
         "Content-Type": "application/json",
+        // Internal functions that authenticate with the scoped cron secret
+        // read it from this header. Sending it keeps the master service role
+        // key out of the request path for those endpoints.
+        ...(internalCronSecret ? { "x-cron-secret": internalCronSecret } : {}),
       },
       body: JSON.stringify(body),
       signal: controller.signal,
-    }, 15_000);
+    }, effectiveTimeoutMs);
     const raw = await response.text();
     let parsed: Record<string, unknown>;
     try {
@@ -198,11 +222,12 @@ async function mapWithConcurrency<T, R>(
   items: T[],
   concurrency: number,
   mapper: (item: T) => Promise<R>,
+  deadlineAt = Number.POSITIVE_INFINITY,
 ): Promise<R[]> {
-  const results = new Array<R>(items.length);
+  const results: R[] = [];
   let nextIndex = 0;
   async function worker() {
-    while (nextIndex < items.length) {
+    while (nextIndex < items.length && Date.now() < deadlineAt) {
       const index = nextIndex++;
       results[index] = await mapper(items[index]);
     }
@@ -210,7 +235,7 @@ async function mapWithConcurrency<T, R>(
   await Promise.all(
     Array.from({ length: Math.min(concurrency, items.length) }, () => worker()),
   );
-  return results;
+  return results.filter((result): result is R => result !== undefined);
 }
 
 Deno.serve(async (req) => {
@@ -261,6 +286,7 @@ Deno.serve(async (req) => {
   }
 
   const requestBody = await req.json().catch(() => ({}));
+  const deadlineAt = Date.now() + DAILY_SYNC_DEADLINE_MS;
   // Do not let a slow provider create an unbounded pile of overlapping runs.
   // Mark only genuinely stale rows as failed; a recent running row owns the
   // current watermark and must finish before another window starts.
@@ -400,13 +426,13 @@ Deno.serve(async (req) => {
         incremental: true,
         includeBreakdowns: false,
         triggerSource: "five_minute_incremental",
-      }));
+      }, 45_000, "", deadlineAt));
       const leads = insights.ok
         ? applyReportedFailure(await callFunction(supabaseUrl, serviceKey, "sync-meta-leads", {
           ...accountScope,
           ...buildLeadSyncWindow(syncWindow),
           triggerSource: "five_minute_incremental",
-        }), false)
+        }, 45_000, "", deadlineAt), false)
         : { ok: false, status: 0, durationMs: 0, body: { error: "Insights parcial; leads preservados do último snapshot válido." } };
       const hourly = insights.ok
         ? applyReportedFailure(await callFunction(supabaseUrl, serviceKey, "sync-meta-hourly", {
@@ -416,7 +442,7 @@ Deno.serve(async (req) => {
           timezone,
           attributionWindow,
           triggerSource: "five_minute_incremental",
-        }), false)
+        }, 45_000, "", deadlineAt), false)
         : { ok: false, status: 0, durationMs: 0, body: { error: "Insights parcial; hourly preservado do último snapshot válido." } };
       const accountOk = insights.ok;
       const accountErrors = [insights.body?.error, insights.body?.errors, leads.body?.error, leads.body?.errors, hourly.body?.error, hourly.body?.errors]
@@ -434,14 +460,19 @@ Deno.serve(async (req) => {
         .eq("start_date", accountDateRange.startDate).eq("end_date", accountDateRange.endDate)
         .eq("timezone", timezone).eq("attribution_window", attributionWindow);
       return { account_id: account.id, timezone, attribution_window: attributionWindow, start_date: accountDateRange.startDate, end_date: accountDateRange.endDate, insights, leads, hourly };
-    });
+    }, deadlineAt);
+    const deferredMetaAccounts = metaAccounts.length - metaAccountResults.length;
     const metaInsights = aggregateMetaResults(metaAccountResults, "insights");
     const metaLeads = aggregateMetaResults(metaAccountResults, "leads");
     const metaHourly = aggregateMetaResults(metaAccountResults, "hourly");
     const connectedAccountsTotal = recoverableMetaAccounts.length;
-    const metaInsightsWithCoverage = markDeferredMetaAccountCoverage(metaInsights, connectedAccountsTotal, metaAccounts.length, metaAccountBatch.deferred.length);
-    const metaLeadsWithCoverage = markDeferredMetaAccountCoverage(metaLeads, connectedAccountsTotal, metaAccounts.length, metaAccountBatch.deferred.length);
-    const metaHourlyWithCoverage = markDeferredMetaAccountCoverage(metaHourly, connectedAccountsTotal, metaAccounts.length, metaAccountBatch.deferred.length);
+    // Include selected accounts that could not start before the deadline in
+    // coverage metadata; otherwise a deadline partial would claim zero
+    // deferred accounts whenever the rotation batch itself was not full.
+    const totalDeferredMetaAccounts = metaAccountBatch.deferred.length + deferredMetaAccounts;
+    const metaInsightsWithCoverage = markDeferredMetaAccountCoverage(metaInsights, connectedAccountsTotal, metaAccountResults.length, totalDeferredMetaAccounts);
+    const metaLeadsWithCoverage = markDeferredMetaAccountCoverage(metaLeads, connectedAccountsTotal, metaAccountResults.length, totalDeferredMetaAccounts);
+    const metaHourlyWithCoverage = markDeferredMetaAccountCoverage(metaHourly, connectedAccountsTotal, metaAccountResults.length, totalDeferredMetaAccounts);
 
     const rdConnections = await listAuthorizedRDConnections(admin);
     const ownerIds = Array.from(new Set(rdConnections.map((row) => String(row.user_id))));
@@ -513,6 +544,8 @@ Deno.serve(async (req) => {
           rd_connection_id: funnel.rd_connection_id,
         },
         120_000,
+        "",
+        deadlineAt,
       );
       return {
         funnelId: funnel.id,
@@ -529,9 +562,13 @@ Deno.serve(async (req) => {
       RD_CONNECTION_CONCURRENCY,
       async (group) => {
         const results = [];
-        for (const funnel of group) results.push(await syncTarget(funnel));
+        for (const funnel of group) {
+          if (Date.now() >= deadlineAt) break;
+          results.push(await syncTarget(funnel));
+        }
         return results;
       },
+      deadlineAt,
     );
     const rdResults = groupedResults.flat();
 
@@ -546,6 +583,9 @@ Deno.serve(async (req) => {
         serviceKey,
         "rd-resync-cron",
         { trigger: "explicit_incremental_resync" },
+        45_000,
+        "",
+        deadlineAt,
       )
       : {
         ok: true,
@@ -554,6 +594,7 @@ Deno.serve(async (req) => {
         body: { skipped: "heavy_resync_requires_explicit_service_request" },
       };
     const rdFailed = rdResults.filter((result) => !result.ok);
+    const internalCronSecret = await resolveInternalCronSecret(admin);
     const rdMetricReconciliation = await callFunction(
       supabaseUrl,
       serviceKey,
@@ -563,14 +604,17 @@ Deno.serve(async (req) => {
       // slow audit must not hold the whole five-minute worker past the
       // gateway's 150s idle limit; the next cycle can retry it safely.
       5_000,
+      internalCronSecret,
+      deadlineAt,
     );
     // Insights is the primary KPI snapshot. Leads/forms and hourly remain
     // observable auxiliary blocks and are retried without downgrading valid
     // daily investment/delivery data to a global partial state.
     const allSourcesHealthy = metaInsightsWithCoverage.ok && rdResync.ok && rdMetricReconciliation.ok && rdFailed.length === 0 && duplicateMappingCount === 0;
+    const deadlineDeferred = deferredMetaAccounts > 0 || Date.now() >= deadlineAt;
     // A bounded cycle is intentionally partial while another RD funnel waits
     // its turn. It is observable without counting as a terminal failure.
-    const allOk = allSourcesHealthy && deferredRdTargets === 0;
+    const allOk = allSourcesHealthy && deferredRdTargets === 0 && deferredMetaAccounts === 0 && !deadlineDeferred;
     const status = allOk ? "success" : "partial";
     const finishedAt = new Date().toISOString();
 
@@ -597,22 +641,31 @@ Deno.serve(async (req) => {
         rd_resync: rdResync,
         error_message: allOk
           ? null
-          : deferredRdTargets > 0 && allSourcesHealthy
-            ? `Ciclo limitado: ${deferredRdTargets} funil(is) RD aguardam a próxima rodada.`
-            : "Uma ou mais fontes concluíram com erro; consulte os detalhes da execução.",
+          : deadlineDeferred
+            ? "Deadline do ciclo atingido; itens restantes foram adiados para a próxima rodada."
+            : deferredRdTargets > 0 && allSourcesHealthy
+              ? `Ciclo limitado: ${deferredRdTargets} funil(is) RD aguardam a próxima rodada.`
+              : "Uma ou mais fontes concluíram com erro; consulte os detalhes da execução.",
       })
-      .eq("id", run.id);
+      // Fence a stale owner: once the next cycle closes this row, an older
+      // invocation must not be able to overwrite its terminal state.
+      .eq("id", run.id)
+      .eq("status", "running");
     if (runUpdateError) throw runUpdateError;
 
     await finishSyncExecution(admin, syncRunId, {
       status,
       success: allOk,
-      error: allOk ? null : deferredRdTargets > 0 && allSourcesHealthy
-        ? `Ciclo limitado: ${deferredRdTargets} funil(is) RD aguardam a próxima rodada.`
-        : "Uma ou mais fontes concluíram com erro; consulte os detalhes da execução.",
+      error: allOk ? null : deadlineDeferred
+        ? "Deadline do ciclo atingido; itens restantes foram adiados para a próxima rodada."
+        : deferredRdTargets > 0 && allSourcesHealthy
+          ? `Ciclo limitado: ${deferredRdTargets} funil(is) RD aguardam a próxima rodada.`
+          : "Uma ou mais fontes concluíram com erro; consulte os detalhes da execução.",
+
       warnings: [
         metaLeadsWithCoverage.body?.errors,
         metaHourlyWithCoverage.body?.errors,
+        deferredMetaAccounts > 0 ? `${deferredMetaAccounts} conta(s) Meta adiadas para a próxima rodada.` : null,
         deferredRdTargets > 0 ? `${deferredRdTargets} funil(is) RD adiados para a próxima rodada.` : null,
         duplicateMappingCount > 0 ? `${duplicateMappingCount} mapeamento(s) RD duplicado(s).` : null,
       ].filter(Boolean),
@@ -656,7 +709,10 @@ Deno.serve(async (req) => {
         finished_at: new Date().toISOString(),
         error_message: message,
       })
-      .eq("id", run.id);
+      // Keep the failure path fenced as well; a stale invocation must not
+      // resurrect or overwrite a row already closed by a newer cycle.
+      .eq("id", run.id)
+      .eq("status", "running");
     await finishSyncExecution(admin, syncRunId, { status: "failed", error: message });
 
     return new Response(JSON.stringify({

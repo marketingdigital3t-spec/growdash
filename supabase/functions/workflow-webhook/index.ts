@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.97.0";
+import { secretsMatch } from "../_shared/secretsMatch.ts";
 import { fetchWithTimeout } from "../../../src/lib/syncReliabilityPolicy.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, x-workflow-secret", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -22,7 +23,7 @@ Deno.serve(async (req) => {
   // execution path.
   if (!hook.secret_hash) return json({ error: "Webhook sem segredo configurado" }, 503);
   const supplied = req.headers.get("x-workflow-secret") || "";
-  if (!supplied || (await sha256(supplied)) !== hook.secret_hash) return json({ error: "Secret inválido" }, 401);
+  if (!supplied || !secretsMatch(await sha256(supplied), hook.secret_hash)) return json({ error: "Secret inválido" }, 401);
   const rawBody = await req.text();
   if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY) return json({ error: "Payload excede o limite de 256 KB." }, 413);
   const payload = rawBody ? await (async () => { try { return JSON.parse(rawBody); } catch { return null; } })() : {};
@@ -30,7 +31,13 @@ Deno.serve(async (req) => {
   await admin.from("growdash_workflow_webhooks").update({ last_received_at: new Date().toISOString() }).eq("workflow_id", hook.workflow_id).eq("path_token", token);
   const internalSecret = Deno.env.get("AUTOMATION_INTERNAL_SECRET") ?? "";
   if (internalSecret.length < 24) return json({ error: "AUTOMATION_INTERNAL_SECRET não configurado" }, 503);
-  const response = await fetchWithTimeout(`${Deno.env.get("SUPABASE_URL")}/functions/v1/workflow-execute`, { method: "POST", headers: { "Content-Type": "application/json", "x-growdash-automation-secret": internalSecret }, body: JSON.stringify({ workflow_id: hook.workflow_id, input: payload, idempotency_key: req.headers.get("x-idempotency-key") || payload?.id || payload?.leadgen_id || crypto.randomUUID(), mode: "webhook" }) }, 15_000);
+  const payloadHash = await sha256(`${hook.workflow_id}:${token}:${rawBody}`);
+  const explicitIdempotencyKey = [req.headers.get("x-idempotency-key"), payload?.id, payload?.leadgen_id]
+    .find((value) => (typeof value === "string" || typeof value === "number") && String(value).trim().length > 0);
+  const idempotencyKey = explicitIdempotencyKey === undefined
+    ? `webhook:${hook.workflow_id}:${token}:${payloadHash}`
+    : String(explicitIdempotencyKey).trim();
+  const response = await fetchWithTimeout(`${Deno.env.get("SUPABASE_URL")}/functions/v1/workflow-execute`, { method: "POST", headers: { "Content-Type": "application/json", "x-growdash-automation-secret": internalSecret }, body: JSON.stringify({ workflow_id: hook.workflow_id, input: payload, idempotency_key: idempotencyKey, mode: "webhook" }) }, 15_000);
   const result = await response.json().catch(() => ({}));
   return json(result, response.status);
 });

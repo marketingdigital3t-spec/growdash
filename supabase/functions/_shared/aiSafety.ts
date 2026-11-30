@@ -73,21 +73,33 @@ export type RetryFetchOptions = {
   baseDelayMs?: number;
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 };
 
 function retryableStatus(status: number) {
   return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
+function providerError(code: string, cause?: unknown) {
+  const error = new Error(code, cause instanceof Error ? { cause } : undefined) as Error & { code: string };
+  error.code = code;
+  return error;
+}
+
 export async function fetchWithRetry(input: RequestInfo | URL, init: RequestInit = {}, options: RetryFetchOptions = {}) {
-  const timeoutMs = options.timeoutMs ?? 20_000;
+  const timeoutMs = Math.max(0, options.timeoutMs ?? 20_000);
   const maxAttempts = Math.max(1, options.maxAttempts ?? 3);
   const baseDelayMs = Math.max(0, options.baseDelayMs ?? 250);
   const fetchImpl = options.fetchImpl ?? fetch;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = options.now ?? (() => performance.now());
+  const deadline = now() + timeoutMs;
   let lastError: unknown;
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const remaining = deadline - now();
+    if (remaining <= 0) throw providerError("AI_PROVIDER_DEADLINE_EXCEEDED", lastError);
+
     const controller = new AbortController();
     const externalSignal = init.signal;
     const onAbort = () => controller.abort();
@@ -95,19 +107,35 @@ export async function fetchWithRetry(input: RequestInfo | URL, init: RequestInit
       if (externalSignal.aborted) controller.abort();
       else externalSignal.addEventListener("abort", onAbort, { once: true });
     }
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, remaining);
     try {
       const response = await fetchImpl(input, { ...init, signal: controller.signal });
+      if (now() >= deadline) {
+        throw providerError("AI_PROVIDER_DEADLINE_EXCEEDED", lastError);
+      }
       if (!retryableStatus(response.status) || attempt === maxAttempts - 1) return response;
-      lastError = new Error(`AI_PROVIDER_${response.status}`);
+      lastError = providerError(`AI_PROVIDER_${response.status}`);
     } catch (error) {
-      lastError = error;
-      if (externalSignal?.aborted || attempt === maxAttempts - 1) throw error;
+      if (externalSignal?.aborted) throw error;
+      if (error instanceof Error && "code" in error && (error as Error & { code?: unknown }).code === "AI_PROVIDER_DEADLINE_EXCEEDED") {
+        throw error;
+      }
+      lastError = timedOut || (error instanceof DOMException && error.name === "AbortError")
+        ? providerError("AI_PROVIDER_TIMEOUT", error)
+        : providerError("AI_PROVIDER_NETWORK", error);
+      if (attempt === maxAttempts - 1) throw lastError;
     } finally {
       clearTimeout(timer);
       externalSignal?.removeEventListener("abort", onAbort);
     }
-    await sleep(baseDelayMs * 2 ** attempt);
+
+    const delay = Math.min(baseDelayMs * 2 ** attempt, Math.max(0, deadline - now()));
+    if (delay <= 0) throw providerError("AI_PROVIDER_DEADLINE_EXCEEDED", lastError);
+    await sleep(delay);
   }
-  throw lastError instanceof Error ? lastError : new Error("AI_PROVIDER_UNAVAILABLE");
+  throw lastError instanceof Error ? lastError : providerError("AI_PROVIDER_UNAVAILABLE");
 }

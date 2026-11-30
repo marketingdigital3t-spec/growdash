@@ -4,6 +4,7 @@ export const SYNC_EXECUTION_MAX_AGE_MS = 10 * 60_000;
 // fields returned by Meta; missing pages stay partial and are retried later.
 export const META_AD_CATALOG_PAGE_SIZE = 500;
 export const SYNC_LEAD_RUN_BUDGET_MS = 90_000;
+export const SYNC_META_BALANCE_DEADLINE_MS = 60_000;
 export const LEAD_SYNC_COOLDOWN_MS = 5 * 60_000;
 export const LEAD_SYNC_RATE_LIMIT_COOLDOWN_MS = 15 * 60_000;
 // A single five-minute worker must not drain every RD funnel serially. One

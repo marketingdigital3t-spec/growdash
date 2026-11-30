@@ -97,6 +97,16 @@ describe("resolveLeadAttribution", () => {
     });
   });
 
+  it("marca nomes ambíguos como parciais sem escolher uma campanha", () => {
+    const result = resolveLeadAttribution(
+      { ad_account_id: "acc-1", utm_campaign: "Campanha" },
+      [insight({ campaign_id: "camp-1", campaign_name: "Campanha" }), insight({ campaign_id: "camp-2", campaign_name: "Campanha" })] as any,
+    );
+    expect(result.campaignId).toBeNull();
+    expect(result.coverage).toBe("sem_vinculo");
+    expect(result.status).toBe("partial");
+  });
+
   it("mostra origem e campanha do RD sem inventar vínculo Meta", () => {
     const result = resolveLeadAttribution({
       source: "Busca Paga | Facebook Ads",

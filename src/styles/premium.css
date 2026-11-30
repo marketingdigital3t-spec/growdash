@@ -267,19 +267,19 @@ html.dark {
   --brand-accent-rgb: var(--palette-accent-rgb);
 
   --bg-canvas: #030712;
-  --surface-card: linear-gradient(145deg, rgba(8, 15, 30, 0.85), rgba(4, 8, 18, 0.95));
-  --surface-card-color: rgba(6, 12, 24, 0.88);
-  --surface-raised: rgba(10, 18, 36, 0.88);
-  --border-subtle: rgba(56, 189, 248, 0.22);
-  --border-strong: rgba(0, 168, 255, 0.42);
+  --surface-card: linear-gradient(145deg, rgba(var(--palette-accent-rgb), 0.13), rgba(4, 8, 18, 0.95));
+  --surface-card-color: rgba(var(--palette-accent-rgb), 0.07);
+  --surface-raised: linear-gradient(145deg, rgba(var(--palette-accent-rgb), 0.10), rgba(4, 8, 18, 0.92));
+  --border-subtle: rgba(var(--palette-accent-rgb), 0.28);
+  --border-strong: rgba(var(--palette-accent-rgb), 0.58);
   --text-primary: #FFFFFF;
-  --text-secondary: #D1FAE5;
-  --text-muted: #94A3B8;
-  --accent-primary: #38BDF8;
-  --accent-secondary: #00A8FF;
-  --purple-accent: #38BDF8;
-  --purple-glow-color: 16, 185, 129;
-  --emerald-glow-color: 16, 185, 129;
+  --text-secondary: #E2E8F0;
+  --text-muted: #A8B4C7;
+  --accent-primary: var(--palette-accent-bright);
+  --accent-secondary: var(--palette-accent);
+  --purple-accent: var(--palette-accent-bright);
+  --purple-glow-color: var(--palette-accent-rgb);
+  --emerald-glow-color: var(--palette-accent-rgb);
 
   --gd-surface-page: var(--bg-canvas);
   --gd-surface-card: var(--surface-card);
@@ -1139,56 +1139,9 @@ html.gd-premium.dark .brand-shell .space-mission-track > span {
 }
 
 /* --------------------------------------------------------------------------
-   14. Neon Flash & Motion — the light travelling along the surfaces
-   --------------------------------------------------------------------------
-   A slow specular sweep runs across the luminous top edge of every glass
-   card, the sidebar accent rail and the primary buttons. The timing is
-   deliberately long (7s) so the effect reads as a living material rather
-   than an attention-seeking animation.
+   14. Phase flash is defined once in FLASH / PULSO below, scoped to cards
+       and KPIs in Orbita/Galaxia. Terra, generic actions and sidebar stay still.
    -------------------------------------------------------------------------- */
-
-@keyframes gd-neon-flash {
-  0% {
-    background-position: -140% 50%;
-    opacity: 0.25;
-  }
-  45% {
-    opacity: 1;
-  }
-  100% {
-    background-position: 240% 50%;
-    opacity: 0.25;
-  }
-}
-
-.brand-shell :is(.gd-panel, .gd-metric-card, .dashboard-glass-card, .dashboard-video-glass,
-    .dashboard-terra-card, .dashboard-widget-shell > *, .dashboard-reference-kpi)::before {
-  background-image: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.85) 45%, rgba(255, 255, 255, 0.95) 50%, rgba(56, 189, 248, 0.85) 55%, transparent 100%) !important;
-  background-size: 220% 100% !important;
-  background-repeat: no-repeat !important;
-  animation: gd-neon-flash 7s cubic-bezier(0.4, 0, 0.2, 1) infinite !important;
-}
-
-/* Primary buttons carry the same travelling filament */
-.brand-shell .gd-highlight-action,
-.brand-shell button.gd-highlight-action {
-  position: relative;
-  overflow: hidden;
-}
-
-.brand-shell .gd-highlight-action::after,
-.brand-shell button.gd-highlight-action::after {
-  background: linear-gradient(115deg, transparent 26%, rgba(255, 255, 255, 0.55) 48%, rgba(56, 189, 248, 0.85) 54%, transparent 72%) !important;
-  background-size: 240% 100% !important;
-  animation: gd-neon-flash 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite !important;
-}
-
-/* The sidebar rail breathes with the same neon filament */
-.brand-shell .brand-sidebar::after {
-  background-image: linear-gradient(180deg, transparent 0%, rgba(56, 189, 248, 0.9) 22%, rgba(0, 168, 255, 0.35) 48%, transparent 78%) !important;
-  background-size: 100% 260% !important;
-  animation: gd-neon-flash 9s cubic-bezier(0.4, 0, 0.2, 1) infinite !important;
-}
 
 /* --------------------------------------------------------------------------
    15. Reduced transparency fallback

@@ -3,14 +3,14 @@ import { canonicalMetaLeads, META_LEAD_ACTION_TYPES } from "../_shared/metaLeadM
 import { loadSiteEligibleMetaAdScopes } from "../_shared/metaLeadScope.ts";
 import { findMetaSyncCoverage, findMetaSyncIssue, type MetaSyncCoverageRow } from "../../../src/lib/metaSyncCoverage.ts";
 import { normalizeMetaAttributionWindow } from "../../../src/lib/metaInsightFacts.ts";
-import { civilDateRangeToUtc, CRM_LEAD_STATUSES, decodeMcpCursor, encodeMcpCursor, isValidCivilDate, isValidDateRange, isValidUuid, parseMcpLimit } from "../_shared/mcpContract.ts";
+import { civilDateRangeToUtc, CRM_LEAD_STATUSES, decodeMcpCursor, encodeMcpCursor, isValidCivilDate, isValidDateRange, isValidUuid, MCP_META_TRAFFIC_CONTRACT_VERSION, parseMcpLimit, validateMcpMetaTrafficScope } from "../_shared/mcpContract.ts";
 import { resolveAuthorizedAdAccounts } from "../_shared/adAccountAccess.ts";
 import { buildMetaTrafficScope } from "../_shared/metaTrafficScope.ts";
 import { fetchSupabaseWithTimeout } from "../_shared/supabaseFetch.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, accept, mcp-session-id",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, accept, mcp-session-id, x-workspace-id",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -20,8 +20,8 @@ const TOOL_CACHE_TTL_MS = 30_000;
 const TOOL_CACHE_MAX_ENTRIES = 32;
 const toolCache = new Map<string, { expiresAt: number; value: unknown }>();
 
-function toolCacheKey(userId: string, name: string, args: Record<string, unknown>) {
-  return `${userId}:${name}:${JSON.stringify(args, Object.keys(args).sort())}`;
+function toolCacheKey(userId: string, name: string, args: Record<string, unknown>, sessionWorkspaceId?: string) {
+  return `${userId}:${name}:${sessionWorkspaceId || ""}:${JSON.stringify(args, Object.keys(args).sort())}`;
 }
 
 function readToolCache(key: string) {
@@ -69,7 +69,9 @@ async function readPages(query: any) {
   }
 }
 
-async function readMetaMetrics(admin: any, userId: string, args: Record<string, unknown>) {
+async function readMetaMetrics(admin: any, userId: string, args: Record<string, unknown>, sessionWorkspaceId?: string) {
+  const workspaceId = typeof args.workspace_id === "string" ? args.workspace_id : "";
+  if (!isValidUuid(workspaceId)) throw new Error("workspace_id deve ser um UUID interno válido.");
   const accountIds = Array.isArray(args.account_ids)
     ? Array.from(new Set(args.account_ids.filter((id): id is string => typeof id === "string" && id.length > 0)))
     : [];
@@ -82,11 +84,25 @@ async function readMetaMetrics(admin: any, userId: string, args: Record<string, 
   if (accountIds.some((id) => !isValidUuid(id))) throw new Error("account_ids precisa conter somente UUIDs internos válidos.");
   if (!isValidDateRange(startDate, endDate)) throw new Error("start_date e end_date devem ser datas civis válidas e inclusivas (YYYY-MM-DD).");
 
+  const { data: memberships, error: membershipError } = await admin.from("workspace_members")
+    .select("user_id,workspace_id,status")
+    .eq("user_id", userId)
+    .eq("workspace_id", workspaceId)
+    .eq("status", "active");
+  if (membershipError) throw membershipError;
   const authorizedAccounts = await resolveAuthorizedAdAccounts(admin, userId, {
     accountIds,
     select: "id,name,account_id,user_id,workspace_id,timezone_name,attribution_window,metadata,created_at",
   });
-  if (authorizedAccounts.length !== accountIds.length) throw new Error("Uma ou mais contas não existem ou não estão autorizadas no workspace ativo.");
+  const scopedAccounts = validateMcpMetaTrafficScope({
+    userId,
+    workspaceId,
+    accountIds,
+    memberships: memberships || [],
+    accounts: authorizedAccounts,
+    sessionWorkspaceId: sessionWorkspaceId || workspaceId,
+  });
+  if (scopedAccounts.length !== accountIds.length) throw new Error("Uma ou mais contas não existem ou não estão autorizadas no workspace solicitado.");
 
   const { data: lpConfigs, error: configError } = await admin.from("account_lp_config")
     .select("ad_account_id,action_type").in("ad_account_id", accountIds);
@@ -294,14 +310,15 @@ Deno.serve(async (req) => {
     const id = rpc?.id ?? null;
     if (rpc?.jsonrpc !== "2.0" || typeof rpc?.method !== "string") return json(rpcError(id, -32600, "Invalid JSON-RPC request"), 400);
     if (rpc.method === "notifications/initialized") return new Response(null, { status: 202, headers: corsHeaders });
-    if (rpc.method === "initialize") return json({ jsonrpc: "2.0", id, result: { protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "growdash-meta-traffic", version: "1.1.0" } } });
+    if (rpc.method === "initialize") return json({ jsonrpc: "2.0", id, result: { protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "growdash-meta-traffic", version: `2.${MCP_META_TRAFFIC_CONTRACT_VERSION}` } } });
     if (rpc.method === "ping") return json({ jsonrpc: "2.0", id, result: {} });
     if (rpc.method === "tools/list") return json({ jsonrpc: "2.0", id, result: { tools: [
       {
         name: "get_meta_traffic_metrics",
-        description: "Consulta fatos estruturados dos snapshots Meta por UUID interno de conta, campanhas opcionais e intervalo civil inclusivo. O resultado informa fonte, escopo, cobertura e retrieved_at. Leads = formulários + site + conversas iniciadas, com aliases equivalentes deduplicados. Nunca usa insights.leads.",
-        inputSchema: { type: "object", additionalProperties: false, required: ["account_ids", "start_date", "end_date"], properties: {
-          account_ids: { type: "array", minItems: 1, items: { type: "string", format: "uuid" }, description: "UUIDs internos de ad_accounts que o usuário autenticado pode acessar." },
+        description: "Contrato v2: consulta fatos estruturados dos snapshots Meta dentro de um workspace declarado. Clientes v1 devem migrar enviando workspace_id; chamadas sem tenant são rejeitadas. O resultado informa fonte, escopo, cobertura e retrieved_at. Leads = formulários + site + conversas iniciadas, com aliases equivalentes deduplicados. Nunca usa insights.leads.",
+        inputSchema: { type: "object", additionalProperties: false, required: ["workspace_id", "account_ids", "start_date", "end_date"], properties: {
+          workspace_id: { type: "string", format: "uuid", description: "Workspace ativo e declarado pelo cliente MCP; o usuário autenticado precisa ter membership ativa." },
+          account_ids: { type: "array", minItems: 1, items: { type: "string", format: "uuid" }, description: "UUIDs internos de ad_accounts pertencentes ao workspace declarado." },
           campaign_ids: { type: "array", items: { type: "string" }, description: "IDs de campanha Meta internos/externos conforme persistidos em insights.campaign_id." },
           start_date: { type: "string", format: "date" },
           end_date: { type: "string", format: "date" },
@@ -329,13 +346,14 @@ Deno.serve(async (req) => {
       }
       try {
         const args = (params.arguments || {}) as Record<string, unknown>;
-        const cacheKey = toolCacheKey(userData.user.id, params.name, args);
+        const sessionWorkspaceId = req.headers.get("x-workspace-id") || undefined;
+        const cacheKey = toolCacheKey(userData.user.id, params.name, args, sessionWorkspaceId);
         const cached = readToolCache(cacheKey);
         const result = cached ?? await (async () => {
           const admin = createClient(url, serviceKey, { global: { fetch: fetchSupabaseWithTimeout } });
           const fresh = params.name === "get_crm_leads"
             ? await readCRMLeads(admin, userData.user.id, args)
-            : await readMetaMetrics(admin, userData.user.id, args);
+            : await readMetaMetrics(admin, userData.user.id, args, req.headers.get("x-workspace-id") || undefined);
           writeToolCache(cacheKey, fresh);
           return fresh;
         })();

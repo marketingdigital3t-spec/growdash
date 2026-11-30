@@ -26,12 +26,27 @@ export type FindingInput = Omit<Partial<Finding>, "id" | "signature" | "remediat
 export type LoopStatus = "detected" | "reproduced" | "repairing" | "validated" | "blocked" | "released" | "failed";
 export const LOOP_SCHEMA_VERSION = 1 as const;
 
-function stableValue(value: unknown): unknown {
+/**
+ * Ordena recursivamente as chaves de um valor para que a serialização seja
+ * determinística.
+ *
+ * `JSON.stringify` preserva a ordem de inserção das chaves, então dois
+ * payloads semanticamente iguais com as mesmas chaves em ordens diferentes
+ * produzem strings diferentes — e hashes diferentes. Quando esse hash é a
+ * identidade do evento (idempotência), a reentrega do mesmo evento com as
+ * chaves reordenadas passa pelo controle como se fosse um evento novo.
+ */
+export function stableValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stableValue);
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, stableValue(item)]));
   }
   return value;
+}
+
+/** Serialização estável de um payload, base para hash de identidade. */
+export function stableStringify(value: unknown): string {
+  return JSON.stringify(stableValue(value));
 }
 
 export function createFinding(input: FindingInput): Finding {

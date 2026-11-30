@@ -77,19 +77,20 @@ export function resolveLeadAttribution(deal: AttributionDeal, insights: InsightR
   const campaign = text(deal.utm_campaign);
   const adset = text(deal.utm_term);
   const creative = text(deal.utm_content);
+  const unique = <T,>(matches: T[]) => matches.length === 1 ? matches[0] : undefined;
   const source = text(deal.utm_source) || text(deal.source) || null;
   const rdCampaign = text(deal.campaign) || text(deal.rd_campaign_name) || null;
   const byNames = campaign && adset && creative
-    ? rows.find((row) => same(row.campaign_name, campaign) && same(row.adset_name, adset) && same(row.ad_name, creative))
+    ? unique(rows.filter((row) => same(row.campaign_name, campaign) && same(row.adset_name, adset) && same(row.ad_name, creative)))
     : undefined;
   const byCampaignCreative = campaign && creative
-    ? rows.find((row) => same(row.campaign_name, campaign) && same(row.ad_name, creative))
+    ? unique(rows.filter((row) => same(row.campaign_name, campaign) && same(row.ad_name, creative)))
     : undefined;
   const byCampaign = campaign
-    ? rows.find((row) => same(row.campaign_name, campaign) || same(row.campaign_id, campaign))
+    ? unique(rows.filter((row) => same(row.campaign_name, campaign) || same(row.campaign_id, campaign)))
     : undefined;
   const byName = !byCampaign && rdCampaign
-    ? rows.find((row) => same(row.campaign_name, rdCampaign) || same(row.campaign_id, rdCampaign))
+    ? unique(rows.filter((row) => same(row.campaign_name, rdCampaign) || same(row.campaign_id, rdCampaign)))
     : undefined;
   const hit = byAd || byIds || byNames || byCampaignCreative || byCampaign || byName;
   const matchMethod: AttributionMatchMethod = (byAd || byIds || campaignId || adsetId || adId)

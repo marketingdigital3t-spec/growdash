@@ -578,9 +578,11 @@ export function FunnelAudienceProfile({
   const errorMessage =
     query.error instanceof Error
       ? query.error.message
-      : query.error
-        ? "Não foi possível carregar os detalhamentos da Meta."
-        : null;
+      : metaLeadQuery.error instanceof Error
+        ? metaLeadQuery.error.message
+        : query.error || metaLeadQuery.error
+          ? "Não foi possível carregar os detalhamentos da Meta."
+          : null;
   const allKeys = ["locations", ...audienceBreakdowns.map((item) => item.type)];
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(allKeys.map((key) => [key, true])),

@@ -51,16 +51,38 @@ Deno.serve(async (req) => {
     const { data: { user }, error: userError } = await userClient.auth.getUser();
     if (userError || !user) return json({ error: "Sessão inválida ou expirada" }, 401);
 
+    const { data: workspaceMembership, error: membershipError } = await admin
+      .from("workspace_members")
+      .select("workspace_id")
+      .eq("user_id", user.id)
+      .eq("status", "active")
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (membershipError) {
+      console.error("Could not resolve Meta OAuth workspace membership", membershipError.code);
+      return json({ error: "Não foi possível validar o workspace ativo." }, 500);
+    }
+    if (!workspaceMembership) return json({ error: "Usuário sem workspace ativo." }, 403);
+
     const stateBytes = crypto.getRandomValues(new Uint8Array(32));
     const state = base64Url(stateBytes);
     const stateHash = await sha256(state);
     const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
 
     // Opportunistic cleanup keeps this table small without a separate cron.
-    await admin.from("meta_oauth_states").delete().lt("expires_at", new Date().toISOString());
+    const { error: cleanupError } = await admin
+      .from("meta_oauth_states")
+      .delete()
+      .lt("expires_at", new Date().toISOString());
+    if (cleanupError) {
+      console.error("Could not clean expired Meta OAuth states", cleanupError.code);
+      return json({ error: "Não foi possível preparar a conexão Meta." }, 500);
+    }
     const { error: stateError } = await admin.from("meta_oauth_states").insert({
       state_hash: stateHash,
       user_id: user.id,
+      workspace_id: workspaceMembership.workspace_id,
       expires_at: expiresAt,
     });
     if (stateError) throw stateError;

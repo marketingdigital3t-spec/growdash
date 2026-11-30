@@ -115,7 +115,7 @@ export default function PerformanceSummaryPage() {
     [rdFunnels, rdWonDealsQuery.data, scopeRefreshing],
   );
 
-  const confirmedSales = scopeRefreshing ? [] : (salesQuery.data || []);
+  const confirmedSales = useMemo(() => scopeRefreshing ? [] : (salesQuery.data || []), [salesQuery.data, scopeRefreshing]);
 
   const excludedRDDealIds = useMemo(
     () => excludedOperationalRDDealIds([...operationalRDDeals, ...operationalRDWonDeals], rdFunnels),
@@ -149,7 +149,7 @@ export default function PerformanceSummaryPage() {
           return !!sale.rd_funnel_id && activeScopedFunnelIds.has(sale.rd_funnel_id);
         }),
       ),
-    [activeScopedFunnelIds, excludedRDDealIds, salesQuery.data, selectedAccountIds, visibleAccountIds],
+    [activeScopedFunnelIds, confirmedSales, excludedRDDealIds, selectedAccountIds, visibleAccountIds],
   );
 
   const dashboardDeals = useMemo(

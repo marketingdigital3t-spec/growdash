@@ -147,13 +147,22 @@ Deno.serve(async (req) => {
         }
         const matching = matchingWorkflowAutomations(automations || [], { type: "whatsapp_message", id: String(message.id || ""), text: text || "", whatsapp_number_id: String(number.id), phone_number_id: String(phoneNumberId) });
         if (matching.length && internalSecret.length < 24) {
-          results.push({ event_id: message.id, status: "error", error: "AUTOMATION_INTERNAL_SECRET não configurado" });
-          continue;
+          await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: "AUTOMATION_INTERNAL_SECRET não configurado", processed_at: null }).eq("provider", "official_meta").eq("external_event_id", externalId);
+          return json({ error: "Automação WhatsApp indisponível", retryable: true }, 503);
         }
         for (const automation of matching) {
-          const response = await fetchWithTimeout(workflowUrl, { method: "POST", headers: { "Content-Type": "application/json", "x-growdash-automation-secret": internalSecret }, body: JSON.stringify({ workflow_id: automation.id, mode: "webhook", input: { type: "whatsapp_message", id: message.id, text, whatsapp_number_id: number.id, phone_number_id: phoneNumberId, from: message.from, message_type: message.type, raw: message }, idempotency_key: `whatsapp:${automation.id}:${message.id}` }) }, 15_000);
-          const data = await response.json().catch(() => ({}));
-          results.push({ automation_id: automation.id, event_id: message.id, status: response.ok ? data?.status || "processed" : "failed", detail: data?.error || null });
+          try {
+            const response = await fetchWithTimeout(workflowUrl, { method: "POST", headers: { "Content-Type": "application/json", "x-growdash-automation-secret": internalSecret }, body: JSON.stringify({ workflow_id: automation.id, mode: "webhook", input: { type: "whatsapp_message", id: message.id, text, whatsapp_number_id: number.id, phone_number_id: phoneNumberId, from: message.from, message_type: message.type, raw: message }, idempotency_key: `whatsapp:${automation.id}:${message.id}` }) }, 15_000);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: "Falha retryable ao executar automação", processed_at: null }).eq("provider", "official_meta").eq("external_event_id", externalId);
+              return json({ error: "Automação WhatsApp indisponível", retryable: true }, 503);
+            }
+            results.push({ automation_id: automation.id, event_id: message.id, status: data?.status || "processed", detail: data?.error || null });
+          } catch {
+            await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: "Timeout ou falha retryable ao executar automação", processed_at: null }).eq("provider", "official_meta").eq("external_event_id", externalId);
+            return json({ error: "Automação WhatsApp indisponível", retryable: true }, 503);
+          }
         }
         const { error: processedEventError } = await admin.from("whatsapp_webhook_events").update({ status: "processed", error_message: null, processed_at: new Date().toISOString() }).eq("provider", "official_meta").eq("external_event_id", externalId);
         if (processedEventError) return json({ error: "Não foi possível confirmar o evento WhatsApp", retryable: true }, 503);

@@ -129,10 +129,16 @@ describe("frontend theme and responsive contracts", () => {
 
   it("keeps the premium layer on glass, luminous borders and reduced motion", () => {
     expect(premiumStyles).toContain("backdrop-filter: blur(14px) saturate(135%)");
-    expect(premiumStyles).toContain("--purple-glow-color: 16, 185, 129");
+    // O glow deixou de ser um literal fixo: ele deriva do acento da fase
+    // ativa, para que Terra, Órbita e Galáxia tenham o mesmo brilho na
+    // cor delas.
+    expect(premiumStyles).toContain("--purple-glow-color: var(--palette-accent-rgb)");
     expect(premiumStyles).toContain("@media (prefers-reduced-motion: reduce)");
     expect(premiumStyles).toContain("animation-duration: 0.01ms !important");
-    expect(premiumStyles).toContain("@keyframes gd-neon-flash");
+    // O flash é escopado por fase (Órbita e Galáxia). O keyframe legado
+    // `gd-neon-flash` animava cards, botões e a sidebar também em Terra.
+    expect(premiumStyles).toContain("@keyframes phase-flash-orbita");
+    expect(premiumStyles).toContain("@keyframes phase-flash-galaxia");
   });
 
   it("keeps the platform theme as the single source of truth for the visual contract", () => {
@@ -149,7 +155,11 @@ describe("frontend theme and responsive contracts", () => {
     expect(premiumStyles).toContain("linear-gradient(145deg, rgba(6, 12, 9, 0.72), rgba(3, 7, 5, 0.82)) !important");
     expect(premiumStyles).toContain("border-color: rgba(56, 189, 248, 0.22) !important");
     expect(premiumStyles).toContain("--bg-canvas: #030712");
-    expect(premiumStyles).toContain("--surface-card: linear-gradient(145deg, rgba(8, 15, 30, 0.85), rgba(4, 8, 18, 0.95))");
+    // O gradiente deriva do acento da fase ativa (paleta dynamicamente,
+    // definida no commit 3a642762), mantendo o mesmo tom nas três fases.
+    expect(premiumStyles).toContain(
+      "--surface-card: linear-gradient(145deg, rgba(var(--palette-accent-rgb), 0.13), rgba(4, 8, 18, 0.95))",
+    );
     expect(premiumStyles).not.toContain("--surface-card: rgba(15, 23, 42");
     expect(premiumStyles).not.toContain("--card: 222 47% 11%");
   });

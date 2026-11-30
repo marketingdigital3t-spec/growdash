@@ -1864,7 +1864,16 @@ function KanbanColumn({
               const id = event.dataTransfer.getData("text/kanban-card");
               if (id) onDrop(id, index);
             }}
-            className="group cursor-grab overflow-hidden rounded-xl border border-border bg-background shadow-sm active:cursor-grabbing"
+            onClick={(event) => {
+              // O cartao inteiro abre a edicao. Os botoes internos param a
+              // propagacao para nao disparar a edicao junto com a acao.
+              const target = event.target as HTMLElement | null;
+              if (target?.closest("button")) return;
+              onEdit(list.id, card);
+            }}
+            // `select-none` evita que arrastar o cartao marque o texto como
+            // selecao, que era o que dava a impressao de "caixa de selecao".
+            className="group cursor-pointer select-none overflow-hidden rounded-xl border border-border bg-background shadow-sm transition hover:border-primary/50 hover:bg-muted/25 active:cursor-grabbing"
           >
             {card.banner_url && (
               <img
@@ -1876,18 +1885,14 @@ function KanbanColumn({
             )}
             <div className="p-3">
               <div className="flex items-start gap-2">
-                <button
-                  type="button"
-                  onClick={() => onEdit(list.id, card)}
-                  className="min-w-0 grow text-left"
-                >
+                <span className="min-w-0 grow text-left">
                   <b className="block break-words text-xs">{card.title}</b>
                   {card.description && (
                     <p className="mt-1 line-clamp-2 text-[10px] text-muted-foreground">
                       {card.description}
                     </p>
                   )}
-                </button>
+                </span>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <button
                     type="button"
@@ -2115,7 +2120,8 @@ function CardDialog({
                 id="kanban-card-description"
                 value={form.description}
                 onChange={(event) => setForm({ ...form, description: event.target.value })}
-                rows={5}
+                rows={18}
+                className="min-h-[320px] resize-y leading-relaxed"
                 disabled={saving}
                 placeholder="Descreva o objetivo, os critérios e as informações importantes."
               />
