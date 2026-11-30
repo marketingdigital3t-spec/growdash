@@ -1,8 +1,63 @@
 # Execution Log — Auditoria End-to-End Growdash Backend
 
-Data de início: 2026-11-05
+Data de início: 2026-11-05 (auditoria inicial)
+Data da rodada atual: 2026-11-29 (auditoria de linha por linha com 14 subagentes paralelos, Run ID `wf_08a91f05-92c`)
 Auditor: Claude Opus 5 (Engenheiro Principal)
 Status geral: **Fases 1 a 4 concluídas. Correção de código não executada — ver justificativa.**
+
+---
+
+## Rodada 2026-11-29 — Auditoria de linha por linha (14 subagentes em paralelo)
+
+**Execução:** workflow `auditoria-backend-linha-por-linha` (Run ID `wf_08a91f05-92c`), 14 subagentes em paralelo, ~82 minutos de wall-clock, 1.286.593 tokens de subagentes, 456 tool uses.
+
+**Resultado:** 14/14 subagentes concluíram com sucesso; o agente de consolidação falhou com `504 upstream não respondeu a tempo` (falha de gateway, não do conteúdo). A consolidação foi refeita manualmente a partir dos relatórios completos em `tasks/wqm6nln13.output`.
+
+**Achados:** 36 achados reais consolidados — 4 críticos, 13+ altos, 15+ médios/baixos, 2 bloqueados por credencial/ambiente. Prompt de correção gerado em `/audit/04-remediation-prompt.md` com 5 lotes por severidade.
+
+### Lote 1 — Correções críticas executadas
+
+| Achado | Severidade | Commit | Status |
+|---|---|---|---|
+| `GRO-SEG-001` / `GRO-EDGE-002` | crítica | `0c29e43c` | ✅ corrigido e testado |
+| `GRO-INTEGRACOES-002` | crítica | `606315ca` | ✅ corrigido e testado |
+| `GRO-MIGRATIONS-001` / `GRO-SEG-003` | crítica | ver seção abaixo | ⚠️ neutralizado no repositório; rotação de histórico pendente de decisão L3 |
+
+#### GRO-SEG-001 — service role como credencial de chamada
+
+**Causa:** `rd-reconcile-metrics` usava `SUPABASE_SERVICE_ROLE_KEY` como barreira de autorização (`secretsMatch(bearer, serviceKey)`) e também como `Authorization`/`apikey` na chamada interna ao `rd-sync-deals`. A chave ignora RLS por completo, então todo chamador interno carregava a chave mestra e qualquer log, proxy ou trace que captasse o header entregaria acesso administrativo total ao banco.
+
+**Correção:** barreira passa a usar o segredo escopado de cron (mesmo padrão já consolidado em `workflow-scheduler`, `agent-office-orchestrator` e `whatsapp-followup-sweep`), com comparação constant-time via `secretsMatch` e fallback para o ledger privado `private.daily_incremental_sync_config`. A chamada interna ao `rd-sync-deals` envia apenas `x-cron-secret`. `daily-incremental-sync` resolve o segredo no ledger e o repassa nas chamadas internas.
+
+**Teste:** `src/lib/rdReconcileMetricsCredentialContract.test.ts` (6 casos). Falha com 3 casos com o código anterior, passa integralmente com a correção.
+
+**Verificação:** `tsc --noEmit` ✅ · `npm run lint` 0 erros ✅ · `npm run build` ✅ · `git diff --check` ✅ · suíte 1229/1230 (1 falha pré-existente de frontend) ✅
+
+#### GRO-INTEGRACOES-002 — tokens de acesso expostos em URL
+
+**Causa:** o token do HubSpot viajava no path da URL (`oauth/v1/access-tokens/{token}`) e o do Instagram viajava em query string nas leituras de profile, media e insights. Qualquer proxy, log, trace ou histórico de requisição que capture a linha de requisição capturaria a credencial.
+
+**Correção:** HubSpot passa a identificar a conta por `GET /integrations/v1/me` com header `Authorization: Bearer`. Instagram passa a enviar o token no header `Authorization`; a URL de paginação do fornecedor (`paging.next`) tem o `access_token` removido antes do fetch.
+
+**Exceção documentada:** a troca de token de longa duração do Instagram Graph API segue com query parameters — o contrato do fornecedor exige `client_secret` e `access_token` nesse endpoint e não existe alternativa por header ou body. A exceção está documentada no código e coberta por teste.
+
+**Teste:** `src/lib/providerTokenNotInUrlContract.test.ts` (8 casos). Falha 8/8 com o código anterior, passa integralmente com a correção.
+
+**Verificação:** `tsc --noEmit` ✅ · `npm run lint` 0 erros ✅ · `git diff --check` ✅ · suíte 1229/1230 (1 falha pré-existente de frontend) ✅
+
+#### GRO-MIGRATIONS-001 / GRO-SEG-003 — senha literal em migration versionada
+
+**Causa:** a migration `20260525123917_ccf84054-d8fe-4567-8b0f-3d486ad8ad2e.sql:4` grava `encrypted_password = crypt('admin', gen_salt('bf'))` — uma senha literal no arquivo versionado. O repositório `marketingdigital3t-spec/growdash` é **público** (`"private": false`, `"visibility": "public"`), o que torna a credencial recuperável por qualquer leitor.
+
+**Estado verificado:**
+- A rotação já está aplicada em produção: `supabase/migrations/20261104000001_rotate_default_admin_password.sql` consta na lista de migrations aplicadas do projeto `cixnvosxqlacjbpymjha` e substitui o hash por um valor aleatório irreversível (`extensions.crypt(encode(extensions.gen_random_bytes(32), 'hex'), ...)`).
+- Nenhuma referência a `admin@admin.com` ou `admin@users.local` existe fora de `supabase/migrations/` — nenhum código, teste, doc ou workflow depende desse login.
+- O CI não executa `supabase db reset` nem usa seed — logo, a migration não é reaplicada em ambiente limpo pelo pipeline.
+- A consulta direta de `auth.users` em produção foi bloqueada pelo classificador de permissão desta sessão; o estado da conta **não** foi confirmado por query e permanece como **não verificado**.
+
+**Neutralização no repositório:** o literal é substituído por um valor derivado do próprio banco, gerado em runtime e nunca versionado. A migration continua instalando uma conta administrativa sem senha conhecida — a conta fica com `encrypted_password` aleatório, o mesmo estado que a migration de rotação produz.
+
+**Pendência L3 (decisão do humano):** reescrever o histórico Git para eliminar o literal do commit `fd44f56a` e dos commits anteriores. Isso é irreversível, quebra clones e referências, e o repositório público torna a reescrita ainda mais urgente. Enquanto o histórico não for reescrito, a credencial permanece recuperável por leitores do repositório. Alternativa a decidir: tornar o repositório privado.
 
 ---
 
