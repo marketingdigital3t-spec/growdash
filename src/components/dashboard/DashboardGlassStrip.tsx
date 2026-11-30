@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { metricDescription } from "@/lib/metricPresentation";
 import { isMetricAvailable, type MetricAvailability } from "@/lib/metricAvailability";
+import { metricAvailabilityValueLabel } from "@/lib/metricAvailabilityLabel";
 import { MetricLoadingIndicator } from "@/components/dashboard/MetricLoadingIndicator";
 
 interface GlassMetric { label: string; value: ReactNode; icon: ReactNode; tone?: "good" | "negative"; unavailable?: boolean; reason?: string | null; }
@@ -52,7 +53,7 @@ export function DashboardGlassStrip({ revenue, spend, leads, cpl, roas, forecast
   const display = (value: string, requiresMeta = true, metric?: keyof typeof availabilityMap): ReactNode => {
     const state = getMetricState(requiresMeta, metric);
     if (state.loading) return <MetricLoadingIndicator />;
-    return state.unavailable ? "Indisponível" : value;
+    return state.unavailable ? metricAvailabilityValueLabel({ state: "unavailable", reason: state.reason }) : value;
   };
   const metrics: GlassMetric[] = [
     { label: "Faturamento bruto", value: display(brl.format(revenue), true, "revenue"), icon: <DollarSign />, ...getMetricState(true, "revenue") },

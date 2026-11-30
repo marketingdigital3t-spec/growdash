@@ -5,6 +5,7 @@ import type { FunnelAnalytics } from "@/hooks/useRDDeals";
 import { metricDescription } from "@/lib/metricPresentation";
 import { MetricHelpTooltip } from "@/components/help/MetricHelpTooltip";
 import { isMetricAvailable, type MetricAvailability } from "@/lib/metricAvailability";
+import { metricAvailabilityValueLabel } from "@/lib/metricAvailabilityLabel";
 
 interface Props {
   a: FunnelAnalytics;
@@ -130,12 +131,12 @@ export function FunnelKPIs({ a, rdLeads, rdLeadsLoading = false, rdLeadsError = 
                   <Icon className={`gd-funnel-kpi-icon shrink-0 ${tone.icon}`} />
                 </div>
                 <div className={`gd-funnel-kpi-value ${tone.text}`}>
-                  {c.format === "int" && c.label === "Leads Meta" && (("unavailable" in c && c.unavailable) ? (("pending" in c && c.pending) ? "Sincronizando…" : "Indisponível") : <AnimatedNumber value={Math.round(c.value ?? 0)} decimals={0} />)}
-                  {c.format === "int" && c.label === "Lead" && (("unavailable" in c && c.unavailable) ? (("pending" in c && c.pending) ? "Carregando…" : "Indisponível") : <AnimatedNumber value={Math.round(c.value ?? 0)} decimals={0} />)}
+                  {c.format === "int" && c.label === "Leads Meta" && (("unavailable" in c && c.unavailable) ? metricAvailabilityValueLabel({ state: "unavailable" }, { pending: c.pending }) : <AnimatedNumber value={Math.round(c.value ?? 0)} decimals={0} />)}
+                  {c.format === "int" && c.label === "Lead" && (("unavailable" in c && c.unavailable) ? metricAvailabilityValueLabel({ state: "unavailable" }, { pending: c.pending }) : <AnimatedNumber value={Math.round(c.value ?? 0)} decimals={0} />)}
                   {c.format === "int" && c.label === "Conversões / Vendas" && <AnimatedNumber value={Math.round(c.value ?? 0)} decimals={0} />}
-                  {c.format === "pct" && ("unavailable" in c && c.unavailable ? (("pending" in c && c.pending) ? "Sincronizando…" : "Indisponível") : <><AnimatedNumber value={c.value ?? 0} decimals={c.decimals ?? 1} />%</>)}
+                  {c.format === "pct" && ("unavailable" in c && c.unavailable ? metricAvailabilityValueLabel({ state: "unavailable" }, { pending: c.pending }) : <><AnimatedNumber value={c.value ?? 0} decimals={c.decimals ?? 1} />%</>)}
                   {c.format === "days" && <><AnimatedNumber value={c.value} decimals={1} /> <span className="text-sm text-muted-foreground">dias</span></>}
-                  {c.format === "brl" && (("unavailable" in c && c.unavailable) ? (("pending" in c && c.pending) ? "Aguardando sincronização" : "Indisponível") : fmtBRL(c.value))}
+                  {c.format === "brl" && (("unavailable" in c && c.unavailable) ? metricAvailabilityValueLabel({ state: "unavailable" }, { pending: c.pending }) : fmtBRL(c.value))}
                   {c.format === "custom" && <span>{c.custom}</span>}
                 </div>
                 {c.detail && <p className="gd-funnel-kpi-detail text-muted-foreground">{c.detail}</p>}

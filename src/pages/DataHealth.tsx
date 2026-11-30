@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,12 +19,15 @@ import { Inbox } from "lucide-react";
 import { PlatformPerformanceCard } from "@/components/data-health/PlatformPerformanceCard";
 import { SyncExecutionCard } from "@/components/data-health/SyncExecutionCard";
 import { useGlobalFilters } from "@/contexts/GlobalFiltersContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { canonicalWonDate, isCanonicalWonDeal } from "@/lib/canonicalMetrics";
 import { shouldFetchNextPage } from "@/lib/pagination";
 import { businessDateKey } from "@/lib/businessDate";
 import { withRequestTimeout } from "@/lib/resilience";
 import { dataHealthScopeKey, resolveDataHealthState, throwOnQueryError } from "@/lib/dataHealth";
 import { parsePlausibleDate } from "@/lib/safeDate";
+import { readLocalCache, writeLocalCache } from "@/lib/localCache";
+import { type PersistedSnapshot } from "@/lib/metaSnapshot";
 
 interface HealthData {
   orphanSales: number;
@@ -174,7 +177,7 @@ function useOperationalAudit(adAccountId: string, adAccountIds: string[], funnel
   const scopedAccountIds = adAccountId !== "all" ? [adAccountId] : adAccountIds;
   return useQuery({
     queryKey: ["rd-operational-audit", dataHealthScopeKey({ adAccountIds: scopedAccountIds, funnelIds, startDate: startDate.toISOString(), endDate: endDate.toISOString() })],
-    queryFn: async () => {
+    queryFn: () => withRequestTimeout((async () => {
       const pageSize = 1000;
       let rows: any[] = [];
       for (let page = 0; ; page += 1) {
@@ -202,19 +205,32 @@ function useOperationalAudit(adAccountId: string, adAccountIds: string[], funnel
       });
       const duplicateIds = rows.map((deal) => String(deal.rd_deal_id || "")).filter(Boolean).filter((id, index, all) => all.indexOf(id) !== index);
       return { rows, ids: Array.from(ids), salesCount: sales.length, duplicateIds: Array.from(new Set(duplicateIds)) };
-    },
+    })(), DATA_HEALTH_TIMEOUT_MS),
     staleTime: 30_000,
   });
 }
 
 export default function DataHealth() {
+  const { user } = useAuth();
   const { adAccountId, adAccountIds, funnelIds, startDate, endDate, workspaceId } = useGlobalFilters();
-  const { data, isLoading, isFetching, error: healthError, refetch } = useHealth({ workspaceId, adAccountId, adAccountIds, funnelIds, startDate, endDate });
+  const healthScopeKey = dataHealthScopeKey({ workspaceId, adAccountIds: adAccountId !== "all" ? [adAccountId] : adAccountIds, funnelIds, startDate: businessDateKey(startDate), endDate: businessDateKey(endDate) });
+  const healthSnapshotKey = user?.id ? `growdash:data-health-snapshot:${user.id}:${healthScopeKey}` : "";
+  const persistedHealthSnapshot = readLocalCache<PersistedSnapshot<HealthData>>(healthSnapshotKey);
+  const cachedHealthData = persistedHealthSnapshot?.scopeKey === healthScopeKey && persistedHealthSnapshot.value ? persistedHealthSnapshot.value : undefined;
+  const { data: freshHealthData, isLoading, isFetching, error: healthError, refetch } = useHealth({ workspaceId, adAccountId, adAccountIds, funnelIds, startDate, endDate });
+  const data = freshHealthData ?? cachedHealthData;
+  const usingHealthSnapshot = !freshHealthData && Boolean(cachedHealthData);
   const { data: operationalAudit, isLoading: auditLoading, error: auditError } = useOperationalAudit(adAccountId, adAccountIds, funnelIds, startDate, endDate);
   const [enriching, setEnriching] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [syncingLeads, setSyncingLeads] = useState(false);
   const [checkingOAuth, setCheckingOAuth] = useState(false);
+
+  useEffect(() => {
+    if (freshHealthData && healthSnapshotKey) {
+      writeLocalCache(healthSnapshotKey, { scopeKey: healthScopeKey, savedAt: new Date().toISOString(), value: freshHealthData });
+    }
+  }, [freshHealthData, healthScopeKey, healthSnapshotKey]);
 
   const runOAuthCheck = async () => {
     setCheckingOAuth(true);
@@ -289,9 +305,8 @@ export default function DataHealth() {
       <div className="container mx-auto space-y-4 p-4 md:p-6">
         <Card>
           <CardContent className="flex flex-col items-start gap-3 p-6">
-            <div className="flex items-center gap-2 text-destructive"><AlertTriangle className="h-5 w-5" /><h1 className="text-lg font-bold">Saúde dos Dados indisponível</h1></div>
-            <p className="text-sm text-muted-foreground">A consulta falhou e não foi convertida em contagens vazias. Tente novamente para validar o escopo selecionado.</p>
-            <p className="text-xs text-destructive">{healthError instanceof Error ? healthError.message : "Falha ao consultar as fontes de dados."}</p>
+            <div className="flex items-center gap-2"><AlertTriangle className="h-5 w-5 text-muted-foreground" /><h1 className="text-lg font-bold">Não há dados disponíveis ainda</h1></div>
+            <p className="text-sm text-muted-foreground">Ainda não existe um snapshot salvo para o escopo selecionado. Tente novamente para consultar as fontes de dados.</p>
             <Button variant="outline" onClick={() => refetch()}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button>
           </CardContent>
         </Card>
@@ -307,6 +322,7 @@ export default function DataHealth() {
         <div>
           <h1 className="text-2xl font-bold">Saúde dos Dados</h1>
           <p className="text-sm text-muted-foreground">Diagnóstico e reparo das fontes Meta Ads + RD Station</p>
+          {usingHealthSnapshot && <p className="text-xs text-amber-600">Exibindo o último snapshot salvo enquanto a atualização é tentada.</p>}
         </div>
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
           <RefreshCw className="mr-2 h-4 w-4" />

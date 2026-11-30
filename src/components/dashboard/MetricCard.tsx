@@ -5,6 +5,7 @@ import { AnimatedNumber } from "@/components/AnimatedNumber";
 import type { ReactNode } from "react";
 import { metricDescription } from "@/lib/metricPresentation";
 import type { MetricAvailability } from "@/lib/metricAvailability";
+import { metricAvailabilityLabel } from "@/lib/metricAvailabilityLabel";
 import { MetricLoadingIndicator } from "@/components/dashboard/MetricLoadingIndicator";
 
 interface MetricCardProps {
@@ -33,8 +34,9 @@ export function MetricCard({ title, value, variation, icon, prefix, suffix, deci
     phase: "border-cardBorderActive bg-primary/10 text-primary shadow-phase-glow",
     neutral: "border-cardBorderActive bg-primary/10 text-primary shadow-phase-glow",
   }[metricTone];
-  const unavailable = availability?.state === "unavailable" || availability?.state === "loading" || Boolean(unavailableReason && !availability);
-  const statusLabel = availability?.state === "loading" ? "Carregando…" : "Indisponível";
+  const availabilityLabel = metricAvailabilityLabel(availability);
+  const unavailable = !availabilityLabel.isAvailable;
+  const statusLabel = availabilityLabel.label;
   const fullValue = unavailable ? statusLabel : `${prefix ?? ""}${Math.abs(value).toLocaleString("pt-BR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${suffix ?? ""}`;
   const formattedLength = fullValue.length;
   const valueSize = formattedLength > 17

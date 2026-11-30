@@ -1,5 +1,6 @@
 import { Crosshair, Eye, Rocket, UserRound, UsersRound } from "lucide-react";
 import { SpaceRocket } from "@/components/space/SpaceRocket";
+import { metricAvailabilityValueLabel } from "@/lib/metricAvailabilityLabel";
 
 type Props = {
   impressions: number;
@@ -23,7 +24,9 @@ function pct(value: number, base: number) {
 
 export function DashboardReferenceDeck({ impressions, clicks, leads, clients, roas, cpl, loading = false, hasSnapshot = true, persistedSnapshotAvailable = false, unavailableReason }: Props) {
   const display = (value: string) => !hasSnapshot && !persistedSnapshotAvailable
-    ? (loading ? "Aguardando sincronização" : unavailableReason || "Indisponível")
+    ? loading
+      ? "Aguardando sincronização"
+      : metricAvailabilityValueLabel({ state: "unavailable", reason: unavailableReason })
     : value;
   const cards = [
     { label: "Impressões", value: display(integer.format(impressions)), detail: !hasSnapshot ? (loading ? "aguardando Meta" : "Meta sem dados") : `${pct(clicks, impressions)} CTR`, icon: <Eye /> },
