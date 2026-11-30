@@ -85,9 +85,41 @@ export function isTerminalSyncFailure(status: string | null | undefined): boolea
 
 export function redactSyncErrorMessage(value: unknown): string {
   return String(value instanceof Error ? value.message : value || "")
-    .replace(/Bearer\s+[^\s]+/gi, "Bearer [REDACTED]")
-    .replace(/([?&](?:access_token|token|key|secret)=)[^&\s]+/gi, "$1[REDACTED]")
-    .replace(/((?:access[_-]?token|refresh[_-]?token|api[_-]?key|secret|password)\s*[=:]\s*)[^\s,;&]+/gi, "$1[REDACTED]")
+    .replace(/(authorization\s*:\s*)Bearer\s+[^\s,;]+/gi, "$1Bearer [REDACTED]")
+    .replace(/(cookie\s*:\s*)[^\s,;]+/gi, "$1[REDACTED]")
+    .replace(/Bearer\s+[^\s,;]+/gi, "Bearer [REDACTED]")
+    .replace(/((?:authorization|cookie|session|password|passwd|secret|client[_-]?secret|access[_-]?token|refresh[_-]?token|token|api[_-]?key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)/gi, "$1\"[REDACTED]\"")
+    .replace(/(["'](?:authorization|cookie|session|password|passwd|secret|client[_-]?secret|access[_-]?token|refresh[_-]?token|token|api[_-]?key)["']\s*:\s*)["'][^"']*["']/gi, "$1\"[REDACTED]\"")
+    .replace(/([?&](?:access_token|refresh_token|token|key|secret|client_secret|api_key|apikey|code|signature)=)[^&#\s"}]+/gi, "$1[REDACTED]")
+    .replace(/\b(access_token|refresh_token|token|key|secret|client_secret|api_key|apikey|code|signature)=([^&\s]+)/gi, "$1=[REDACTED]")
+    .replace(/(["'](?:access_token|refresh_token|token|key|secret|client_secret|api_key|apikey|code|signature)["']\s*:\s*)["'][^"']*["']/gi, "$1\"[REDACTED]\"")
+    .replace(/(?:https?:)?\/\/[^\s"']+/gi, (candidate) => {
+      const protocolRelative = candidate.startsWith("//");
+      try {
+        const url = new URL(candidate, protocolRelative ? "http://redaction.invalid" : undefined);
+        for (const key of Array.from(url.searchParams.keys())) {
+          if (/^(access_token|refresh_token|token|code|secret|api_key|apikey|signature)$/i.test(key)) url.searchParams.set(key, "[REDACTED]");
+        }
+        return protocolRelative ? `//${url.host}${url.pathname}${url.search}${url.hash}` : url.toString();
+      } catch {
+        return candidate;
+      }
+    })
+    .replace(/(?:https?:)?\/\/[^\s"']+/gi, (candidate) => {
+      const protocolRelative = candidate.startsWith("//");
+      try {
+        const url = new URL(candidate, protocolRelative ? "http://redaction.invalid" : undefined);
+        for (const key of Array.from(url.searchParams.keys())) {
+          if (/^(access_token|refresh_token|token|code|secret|api_key|apikey|signature)$/i.test(key)) {
+            url.searchParams.set(key, "[REDACTED]");
+          }
+        }
+        return protocolRelative ? `//${url.host}${url.pathname}${url.search}${url.hash}` : url.toString();
+      } catch {
+        return candidate;
+      }
+    })
+    .replace(/%5BREDACTED%5D/gi, "[REDACTED]")
     .slice(0, 2_000);
 }
 

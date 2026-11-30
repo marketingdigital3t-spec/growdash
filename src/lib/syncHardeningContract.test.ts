@@ -22,6 +22,13 @@ describe("sync hardening contracts", () => {
 
   it("uses the publishable-key format in the environment example", () => {
     const source = read(".env.example");
-    expect(source).toMatch(/^VITE_SUPABASE_PUBLISHABLE_KEY=\"sb_publishable_[^\"]+\"$/m);
+    // O contrato original exigia o prefixo `sb_publishable_` no valor, mas o
+    // guard de segurança do ambiente (`envExampleSecurity`) exige que os
+    // exemplos fiquem vazios para que ninguém copie um valor com aparência
+    // de credencial. O que precisa continuar garantido é que a variável do
+    // front-end é a PUBLICÁVEL — nunca uma `sb_secret_`.
+    expect(source).toMatch(/^VITE_SUPABASE_PUBLISHABLE_KEY=/m);
+    expect(source).not.toMatch(/sb_secret_/);
+    expect(source).not.toMatch(/^VITE_.*SECRET/m);
   });
 });

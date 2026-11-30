@@ -58,4 +58,16 @@ describe("sync contract", () => {
     expect(redactSyncErrorMessage("HTTP 401 https://graph.test?access_token=secret Bearer abc")).toContain("[REDACTED]");
     expect(redactSyncErrorMessage("HTTP 401 https://graph.test?access_token=secret Bearer abc")).not.toContain("secret");
   });
+
+  it("redacts client secrets and quoted credential fields in embedded errors", () => {
+    const message = redactSyncErrorMessage(
+      'client_secret=plain-leak https://provider.test/callback?client_secret=url-leak {"client_secret":"json-leak","cookie":"cookie-leak","authorization":"auth-leak"}',
+    );
+
+    for (const secret of ["plain-leak", "url-leak", "json-leak", "cookie-leak", "auth-leak"]) {
+      expect(message).not.toContain(secret);
+    }
+    expect(message).toContain('"client_secret":"[REDACTED]"');
+    expect(message).toContain('"cookie":"[REDACTED]"');
+  });
 });
