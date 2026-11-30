@@ -33,6 +33,11 @@ export interface PerformanceSummaryDashboardProps {
   syncingRD?: boolean;
   rdSyncStatus?: "idle" | "success" | "partial" | "error";
   rdSyncSummary?: { deals?: number; created?: number; updated?: number; error?: string } | null;
+  /** Explicitly identifies whether the values belong to a persisted snapshot. */
+  hasSnapshotData?: boolean;
+  /** Keeps stale data visible while a revalidation is pending or has failed. */
+  snapshotStale?: boolean;
+  snapshotUpdatedAt?: string | number | Date | null;
 }
 
 type PipelineStage = {
@@ -108,8 +113,15 @@ export function PerformanceSummaryDashboard({
   syncingRD = false,
   rdSyncStatus = "idle",
   rdSyncSummary = null,
+  hasSnapshotData = true,
+  snapshotStale = false,
+  snapshotUpdatedAt = null,
 }: PerformanceSummaryDashboardProps) {
   const cpl = totalLeads > 0 ? totalSpend / totalLeads : 0;
+  const snapshotTimestamp = snapshotUpdatedAt
+    ? new Date(snapshotUpdatedAt).toLocaleString("pt-BR")
+    : null;
+  const safeSyncError = rdSyncSummary?.error ? "Dados podem estar desatualizados" : null;
   const cac = salesCount > 0 ? totalSpend / salesCount : 0;
   const conversionRate = totalLeads > 0 ? (salesCount / totalLeads) * 100 : 0;
   const pipelineStages = useMemo(() => getPipelineStages(deals, salesCount), [deals, salesCount]);
@@ -162,11 +174,21 @@ export function PerformanceSummaryDashboard({
                 ? `Sincronizado: ${rdSyncSummary?.deals ?? 0} negócios`
                 : rdSyncStatus === "partial"
                 ? `Sincronização parcial: ${rdSyncSummary?.deals ?? 0} negócios`
-                : `Falha ao sincronizar: ${rdSyncSummary?.error || "erro desconhecido"}`}
+                : `Falha ao sincronizar · ${safeSyncError || "Dados podem estar desatualizados"}`}
+            </span>
+          )}
+          {(snapshotStale || safeSyncError) && (
+            <span role="status" className="text-xs text-amber-300">
+              Dados podem estar desatualizados{snapshotTimestamp ? ` · Último snapshot: ${snapshotTimestamp}` : ""}
             </span>
           )}
         </header>
 
+        {!hasSnapshotData ? (
+          <div className="rounded-xl border border-primary/20 bg-[#07172f]/80 p-5 text-center text-sm text-slate-300">
+            Não há dados disponíveis ainda
+          </div>
+        ) : <>
         <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
           {metrics.map(({ label, value, icon: Icon, emphasis }) => (
             <article key={label} className={`min-w-0 rounded-xl border p-2.5 sm:p-3 ${emphasis ? "border-sky-400/60 bg-[#0b2a54]" : "border-primary/20 bg-[#07172f]/80"}`}>
@@ -225,6 +247,7 @@ export function PerformanceSummaryDashboard({
         <footer className="mt-5 border-t border-white/10 pt-3 text-center text-[10px] italic text-slate-500">
           Dados reais consolidados da campanha e do CRM para a conta selecionada.
         </footer>
+        </>}
       </div>
     </section>
   );

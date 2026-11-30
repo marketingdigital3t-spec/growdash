@@ -43,4 +43,15 @@ describe("GRO-JOBS-002 — daily-incremental-sync respeita deadline do ciclo", (
     expect(remainingSyncTimeoutMs(1_000, 30_000, 750)).toBe(250);
     expect(remainingSyncTimeoutMs(1_000, 30_000, 1_000)).toBe(1);
   });
+
+  it("retorna snapshot terminal válido com status stale em falha ou concorrência", () => {
+    expect(source).toContain("async function loadLastValidSnapshot(admin: any, targetDate?: string)");
+    expect(source).toContain('.in("status", ["success", "partial"])');
+    expect(source).toContain("last_valid_snapshot_at: snapshot?.finished_at ?? null");
+    expect(source).toMatch(/if \(activeRun\)[\s\S]*?loadLastValidSnapshot\(admin\)[\s\S]*?snapshotResponse\(snapshot/);
+    expect(source).toMatch(/runError\.code === "23505"[\s\S]*?loadLastValidSnapshot\(admin, targetDate\)[\s\S]*?snapshotResponse\(snapshot/);
+    expect(source).toMatch(/catch \(error\)[\s\S]*?loadLastValidSnapshot\(admin, targetDate\)[\s\S]*?snapshotResponse\(snapshot/);
+    expect(source).toContain('"Não há dados disponíveis ainda"');
+    expect(source).toContain('status: "stale_snapshot"');
+  });
 });

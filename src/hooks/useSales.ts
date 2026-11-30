@@ -160,6 +160,7 @@ export function useSales(params?: UseSalesParams) {
       return persistSnapshot(dedupeCanonicalSales(scoped));
     },
     staleTime: 2 * 60 * 1000,
+    refetchInterval: 15 * 60 * 1000,
     refetchOnMount: shouldRefetchSnapshotOnMount(Boolean(persistedSnapshot)),
     refetchOnWindowFocus: false,
     placeholderData: (previousData) => previousData ?? persistedSnapshot,

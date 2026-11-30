@@ -244,6 +244,7 @@ export function useRDDealsForPeriod({ startDate, endDate, adAccountId, adAccount
     initialDataUpdatedAt: cachedPeriodDeals ? 0 : undefined,
     staleTime: 5 * 60 * 1000,
     gcTime: 24 * 60 * 60 * 1000,
+    refetchInterval: 15 * 60 * 1000,
     refetchOnMount: shouldRefetchSnapshotOnMount(Boolean(cachedPeriodDeals)),
     refetchOnWindowFocus: false,
     placeholderData: (previousData) => previousData,

@@ -23,12 +23,17 @@ interface Props {
    * reconciliation cannot hide a confirmed spend snapshot (or turn an
    * unconfirmed lead count into zero). */
   metricAvailability?: Partial<Record<"revenue" | "spend" | "leads" | "conversations" | "cpl" | "roas" | "forecast" | "sales", MetricAvailability>>;
+  /** When true, a confirmed snapshot for this exact scope exists in local
+   * storage and should be shown instead of "Indisponível" while the provider
+   * refreshes. Kept separate from `hasSnapshot` (current query data) so a
+   * stale-but-valid snapshot remains visible during background revalidation. */
+  persistedSnapshotAvailable?: boolean;
 }
 
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 2 });
 const integer = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 
-export function DashboardGlassStrip({ revenue, spend, leads, cpl, roas, forecast30, sales, leadsBreakdown, loading = false, hasSnapshot = true, unavailableReason, metricAvailability = {} }: Props) {
+export function DashboardGlassStrip({ revenue, spend, leads, cpl, roas, forecast30, sales, leadsBreakdown, loading = false, hasSnapshot = true, persistedSnapshotAvailable = false, unavailableReason, metricAvailability = {} }: Props) {
   const isMobile = useIsMobile();
   const [showLeadBreakdown, setShowLeadBreakdown] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
@@ -42,7 +47,7 @@ export function DashboardGlassStrip({ revenue, spend, leads, cpl, roas, forecast
     const availability = metric ? availabilityMap[metric] : undefined;
     if (availability?.state === "loading") return { unavailable: false, loading: true, reason: availability.reason || unavailableReason || null };
     if (availability) return { unavailable: !isMetricAvailable(availability), loading: false, reason: availability.reason || unavailableReason || null };
-    return { unavailable: !hasSnapshot && !loading, loading: !hasSnapshot && loading, reason: unavailableReason || null };
+    return { unavailable: !hasSnapshot && !loading && !persistedSnapshotAvailable, loading: !hasSnapshot && loading, reason: unavailableReason || null };
   };
   const display = (value: string, requiresMeta = true, metric?: keyof typeof availabilityMap): ReactNode => {
     const state = getMetricState(requiresMeta, metric);

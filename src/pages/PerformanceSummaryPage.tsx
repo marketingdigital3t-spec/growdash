@@ -17,6 +17,7 @@ import { aggregateRevenueSources } from "@/lib/revenueAggregation";
 import { filterOperationalRDDeals, excludedOperationalRDDealIds } from "@/lib/crmPipelineStages";
 import { NO_LINKED_RD_FUNNEL_SCOPE_ID } from "@/lib/rdAccountScope";
 import { PerformanceSummaryDashboard } from "@/components/dashboard/PerformanceSummaryDashboard";
+import { withRequestTimeout } from "@/lib/resilience";
 
 export default function PerformanceSummaryPage() {
   const {
@@ -60,7 +61,7 @@ export default function PerformanceSummaryPage() {
   }, [rdFunnels, resolvedRDAccountScope]);
 
   const insightsAccountIds = selectedAccountIds.length ? selectedAccountIds : scopedAccountIds;
-  const { data: insights = [], isLoading: loadingInsights } = useInsights({
+  const { data: insightsData, isLoading: loadingInsights } = useInsights({
     adAccountId: insightsAccountIds.length === 1 ? insightsAccountIds[0] : undefined,
     adAccountIds: insightsAccountIds.length > 1 ? insightsAccountIds : undefined,
     attributionWindowsByAccount: Object.fromEntries(
@@ -70,6 +71,7 @@ export default function PerformanceSummaryPage() {
     endDate,
     enabled: !loadingAccounts && insightsAccountIds.length > 0,
   });
+  const insights = insightsData ?? [];
 
   const salesQuery = useSales({
     startDate,
@@ -98,13 +100,17 @@ export default function PerformanceSummaryPage() {
   // Never render a previous account/funnel/period snapshot as the new scope.
   // React Query keeps placeholder data for CRM continuity, but this executive
   // view must wait for the selected scope to be confirmed.
+  //
+  // IMPORTANT: when a persisted snapshot already exists for the scope, the
+  // query mounts with `initialData` and `data` is non-empty while a background
+  // refetch runs. We must NOT zero those out while refetching — otherwise the
+  // last saved value disappears every time the scope is re-confirmed. Only
+  // treat the scope as refreshing when there is genuinely no data yet (first
+  // load of a new scope without any saved snapshot).
   const scopeRefreshing = Boolean(
-    salesQuery.isFetching
-      || rdDealsQuery.isFetching
-      || rdWonDealsQuery.isFetching
-      || rdDealsQuery.isPlaceholderData
-      || rdWonDealsQuery.isPlaceholderData
-      || salesQuery.isPlaceholderData,
+    (!salesQuery.data && (salesQuery.isFetching || salesQuery.isPlaceholderData))
+      || (!rdDealsQuery.data && (rdDealsQuery.isFetching || rdDealsQuery.isPlaceholderData))
+      || (!rdWonDealsQuery.data && (rdWonDealsQuery.isFetching || rdWonDealsQuery.isPlaceholderData)),
   );
   const operationalRDDeals = useMemo(
     () => scopeRefreshing ? [] : filterOperationalRDDeals(rdDealsQuery.data || [], rdFunnels),
@@ -215,6 +221,18 @@ export default function PerformanceSummaryPage() {
   const [syncingRD, setSyncingRD] = useState(false);
   const [rdSyncStatus, setRdSyncStatus] = useState<"idle" | "success" | "partial" | "error">("idle");
   const [rdSyncSummary, setRdSyncSummary] = useState<{ deals?: number; created?: number; updated?: number; error?: string } | null>(null);
+  const hasSnapshotData = Boolean(
+    insightsData?.length
+      || confirmedSales.length
+      || dashboardDeals.length
+      || dashboardRevenueDeals.length,
+  );
+  const snapshotStale = Boolean(
+    salesQuery.isError || rdDealsQuery.isError || rdWonDealsQuery.isError || rdSyncStatus === "error",
+  );
+  const snapshotUpdatedAt = [salesQuery.dataUpdatedAt, rdDealsQuery.dataUpdatedAt, rdWonDealsQuery.dataUpdatedAt]
+    .filter((timestamp) => timestamp > 0)
+    .sort((a, b) => b - a)[0];
 
   async function syncRD() {
     if (syncingRD) return;
@@ -222,6 +240,7 @@ export default function PerformanceSummaryPage() {
     setRdSyncStatus("idle");
     setRdSyncSummary(null);
     try {
+      await withRequestTimeout((async () => {
       const targetFunnels = rdFunnels.filter((f) => f.is_active && scopedRDfunnelIds.includes(f.id));
       let hasPartial = false;
       let hasError = false;
@@ -255,6 +274,12 @@ export default function PerformanceSummaryPage() {
         queryClient.invalidateQueries({ queryKey: ["rd_funnel_stages"] }),
         queryClient.invalidateQueries({ queryKey: ["sales"] }),
       ]);
+      await Promise.all([
+        queryClient.refetchQueries({ queryKey: ["rd_deals_period"] }),
+        queryClient.refetchQueries({ queryKey: ["rd_deals"] }),
+        queryClient.refetchQueries({ queryKey: ["rd_funnel_stages"] }),
+        queryClient.refetchQueries({ queryKey: ["sales"] }),
+      ]);
       setRdSyncSummary({ deals: totalDeals, created: totalCreated, updated: totalUpdated, error: lastError || undefined });
       if (hasError) {
         setRdSyncStatus("error");
@@ -266,10 +291,11 @@ export default function PerformanceSummaryPage() {
         setRdSyncStatus("success");
         toast({ title: "RD Station atualizado", description: `${totalDeals} negócios sincronizados (${totalCreated} novos, ${totalUpdated} atualizados).` });
       }
+      })(), 15_000);
     } catch (err) {
       setRdSyncStatus("error");
-      setRdSyncSummary({ error: err instanceof Error ? err.message : "Não foi possível sincronizar o RD." });
-      toast({ title: "Erro ao atualizar RD", description: err instanceof Error ? err.message : "Não foi possível sincronizar o RD.", variant: "destructive" });
+      setRdSyncSummary({ error: "Dados podem estar desatualizados" });
+      toast({ title: "Atualização do RD não concluída", description: "Dados podem estar desatualizados", variant: "destructive" });
     } finally {
       setSyncingRD(false);
     }
@@ -290,6 +316,9 @@ export default function PerformanceSummaryPage() {
           syncingRD={syncingRD}
           rdSyncStatus={rdSyncStatus}
           rdSyncSummary={rdSyncSummary}
+          hasSnapshotData={hasSnapshotData}
+          snapshotStale={snapshotStale}
+          snapshotUpdatedAt={snapshotUpdatedAt}
         />
       </MotionItem>
     </MotionPage>

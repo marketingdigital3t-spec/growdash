@@ -21,7 +21,7 @@ import { buildTwoMonthAnalysis, type TwoMonthAnalysis } from "@/lib/paidTrafficR
 import { audienceBreakdowns, type AudienceProfileData } from "@/components/funnel-analysis/FunnelAudienceProfile";
 import { buildDailyLeadReport, buildLeadQualitySummary, type DailyLeadReport, type LeadQualitySummary } from "@/lib/leadQualityReport";
 import type { DatePreset } from "@/hooks/useDateFilter";
-import { safeSetLocalStorage } from "@/lib/localCache";
+import { readLocalCache, safeSetLocalStorage } from "@/lib/localCache";
 
 export type MetricId = "spend" | "leads" | "conversations" | "cpl" | "impressions" | "reach" | "frequency" | "clicks" | "cpc" | "ctr" | "cpm" | "conversionRate" | "rd" | "costPerOpportunity" | "sales" | "revenue" | "cac" | "roas" | "profit" | "coverage";
 export type ReportTotals = Record<MetricId, number>;

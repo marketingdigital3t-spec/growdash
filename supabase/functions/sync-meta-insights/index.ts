@@ -1906,7 +1906,11 @@ Deno.serve(async (req) => {
 });
 
 const RETRYABLE_META_CODES = new Set([1, 2, 4, 17, 32, 613, 80004]);
-const META_SYNC_DEADLINE_MS = 120_000;
+// A failed provider request must return control quickly enough for the UI to
+// keep rendering the persisted snapshot instead of remaining in a refresh
+// state. The client-side stale-while-revalidate path is bounded to the same
+// fifteen-second contract.
+const META_SYNC_DEADLINE_MS = 15_000;
 const META_REQUEST_TIMEOUT_MS = 10_000;
 
 type MetaFetchResult = Record<string, any> & {

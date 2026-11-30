@@ -155,19 +155,21 @@ Deno.serve(async (req) => {
         // Keeping the last reliable snapshot is safer than replacing it with
         // a payable amount and falsely declaring the account out of funds.
         if (remainingBalance === null) {
-          console.log(`${account.name}: no reliable available-balance field; clearing stale snapshot`);
-          await supabaseAdmin
+          // A successful HTTP response without an explicitly available balance
+          // is not a new financial snapshot. Preserve the last reliable value
+          // and its success timestamp; only record this attempt as a warning.
+          console.log(`${account.name}: no reliable available-balance field; preserving last snapshot`);
+          const { error: snapshotWarningError } = await supabaseAdmin
             .from("ad_accounts")
             .update({
-              remaining_balance: null,
               connection_status: "connected",
-              last_sync_error: null,
+              last_sync_error: "Meta did not return a reliable available balance; last snapshot preserved",
               last_sync_error_code: null,
               last_sync_attempt_at: attemptedAt,
-              last_sync_success_at: attemptedAt,
             })
             .eq("id", account.id)
             .neq("connection_status", "disconnected");
+          if (snapshotWarningError) errors.push(`${account.name}: update failed - ${snapshotWarningError.message}`);
           continue;
         }
 

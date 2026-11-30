@@ -151,10 +151,14 @@ export function useInsights({ adAccountId, adAccountIds, campaignId, campaignIds
     snapshotScopeKey,
   );
   const persistSnapshot = (value: InsightRow[]) => {
-    if (snapshotCacheKey) {
+    // A successful empty response must not erase the last usable snapshot:
+    // transient provider/catalog gaps can legitimately return [] for this read.
+    // Keep the empty result for the active query, but preserve persisted data
+    // until a non-empty scoped snapshot replaces it.
+    if (snapshotCacheKey && value.length > 0) {
       writeLocalCache(snapshotCacheKey, { scopeKey: snapshotScopeKey, savedAt: new Date().toISOString(), value });
     }
-    return value;
+    return value.length > 0 || persistedSnapshot === undefined ? value : persistedSnapshot;
   };
   return useQuery({
     queryKey,

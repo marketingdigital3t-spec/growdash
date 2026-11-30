@@ -181,6 +181,46 @@ function applyReportedFailure(result: FunctionResult, critical = true): Function
   return hasReportedFailure || nonSuccessStatus ? { ...result, ok: false } : result;
 }
 
+type ValidSnapshot = {
+  meta_insights: unknown;
+  meta_leads: unknown;
+  meta_hourly: unknown;
+  rd: unknown;
+  rd_metric_reconciliation: unknown;
+  rd_resync: unknown;
+  finished_at: string;
+};
+
+async function loadLastValidSnapshot(admin: any, targetDate?: string): Promise<ValidSnapshot | null> {
+  // A failed/overlapping run must return the last terminal payload, not merely
+  // claim that historical data was preserved. Keep the query best-effort so a
+  // database hiccup cannot hide the original synchronization error.
+  let query = admin
+    .from("daily_incremental_sync_runs")
+    .select("meta_insights,meta_leads,meta_hourly,rd,rd_metric_reconciliation,rd_resync,finished_at")
+    .in("status", ["success", "partial"])
+    .not("finished_at", "is", null)
+    .order("finished_at", { ascending: false })
+    .limit(1);
+  if (targetDate) query = query.eq("target_date", targetDate);
+  const { data, error } = await query.maybeSingle();
+  return error || !data?.finished_at ? null : data as ValidSnapshot;
+}
+
+function snapshotResponse(snapshot: ValidSnapshot | null, reason: string): Record<string, unknown> {
+  return {
+    success: false,
+    status: "stale_snapshot",
+    reason,
+    snapshot,
+    last_snapshot: snapshot,
+    last_valid_snapshot_at: snapshot?.finished_at ?? null,
+    warning: snapshot
+      ? "A sincronização não concluiu; exibindo o último snapshot válido."
+      : "Não há dados disponíveis ainda",
+  };
+}
+
 function aggregateMetaResults(
   results: Array<{ account_id: string; timezone: string; attribution_window: string; start_date: string; end_date: string; insights: FunctionResult; leads: FunctionResult; hourly: FunctionResult }>,
   key: "insights" | "leads" | "hourly",
@@ -303,8 +343,9 @@ Deno.serve(async (req) => {
     .limit(1)
     .maybeSingle();
   if (activeRun) {
-    return new Response(JSON.stringify({ success: false, status: "skipped", reason: "Já existe uma sincronização incremental em andamento.", runId: activeRun.id }), {
-      status: 202,
+    const snapshot = await loadLastValidSnapshot(admin);
+    return new Response(JSON.stringify({ ...snapshotResponse(snapshot, "Já existe uma sincronização incremental em andamento."), runId: activeRun.id }), {
+      status: 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
@@ -346,13 +387,15 @@ Deno.serve(async (req) => {
 
   if (runError) {
     if (runError.code === "23505") {
-      return new Response(JSON.stringify({ success: false, status: "skipped", reason: "Outra execução assumiu a janela incremental." }), {
-        status: 202,
+      const snapshot = await loadLastValidSnapshot(admin, targetDate);
+      return new Response(JSON.stringify(snapshotResponse(snapshot, "Outra execução assumiu a janela incremental.")), {
+        status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    return new Response(JSON.stringify({ error: runError.message }), {
-      status: 500,
+    const snapshot = await loadLastValidSnapshot(admin, targetDate);
+    return new Response(JSON.stringify(snapshotResponse(snapshot, runError.message)), {
+      status: 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
@@ -714,14 +757,15 @@ Deno.serve(async (req) => {
       .eq("id", run.id)
       .eq("status", "running");
     await finishSyncExecution(admin, syncRunId, { status: "failed", error: message });
+    const snapshot = await loadLastValidSnapshot(admin, targetDate);
 
     return new Response(JSON.stringify({
-      error: message,
+      ...snapshotResponse(snapshot, message),
       targetDate,
       windowStart: syncWindow.start.toISOString(),
       windowEnd: syncWindow.end.toISOString(),
     }), {
-      status: 500,
+      status: 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }

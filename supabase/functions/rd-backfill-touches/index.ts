@@ -202,13 +202,42 @@ Deno.serve(async (req) => {
         rdDealId: deal.rd_deal_id,
         adAccountId: deal.ad_account_id,
       });
-      await supabase.from("rd_deal_touches").delete()
+      // Read the existing identities first. This lets a failed insert leave the
+      // last snapshot intact, while a successful retry can remove only stale rows.
+      const { data: existingTouches, error: existingErr } = await supabase
+        .from("rd_deal_touches")
+        .select("id, touch_at, utm_campaign, utm_source, utm_medium")
         .eq("rd_deal_id", deleteScope.rd_deal_id)
         .eq("ad_account_id", deleteScope.ad_account_id);
-      const { error: insErr } = await supabase.from("rd_deal_touches").insert(rows);
+      if (existingErr) {
+        console.error("Read error for deal", deal.rd_deal_id, existingErr.message);
+        continue;
+      }
+
+      const touchIdentity = (touch: Pick<Touch, "touch_at" | "utm_campaign" | "utm_source" | "utm_medium">) =>
+        `${touch.touch_at}|${touch.utm_campaign ?? ""}|${touch.utm_source ?? ""}|${touch.utm_medium ?? ""}`;
+      const replacementIdentities = new Set(rows.map(touchIdentity));
+
+      // `ignoreDuplicates` keeps already persisted rows from turning a retry into
+      // a failure. Never delete the previous rows until this insert succeeds.
+      const { error: insErr } = await supabase
+        .from("rd_deal_touches")
+        .insert(rows, { ignoreDuplicates: true });
       if (insErr) {
         console.error("Insert error for deal", deal.rd_deal_id, insErr.message);
         continue;
+      }
+
+      const staleIds = (existingTouches ?? [])
+        .filter((touch: any) => !replacementIdentities.has(touchIdentity(touch)))
+        .map((touch: any) => touch.id);
+      if (staleIds.length > 0) {
+        const { error: deleteErr } = await supabase.from("rd_deal_touches").delete()
+          .in("id", staleIds);
+        if (deleteErr) {
+          console.error("Delete error for deal", deal.rd_deal_id, deleteErr.message);
+          continue;
+        }
       }
 
       await supabase.from("rd_deals").update({

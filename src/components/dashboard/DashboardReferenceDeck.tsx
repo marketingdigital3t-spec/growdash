@@ -10,6 +10,7 @@ type Props = {
   cpl: number;
   loading?: boolean;
   hasSnapshot?: boolean;
+  persistedSnapshotAvailable?: boolean;
   unavailableReason?: string | null;
 };
 
@@ -20,8 +21,8 @@ function pct(value: number, base: number) {
   return base > 0 ? `${((value / base) * 100).toFixed(2)}%` : "—";
 }
 
-export function DashboardReferenceDeck({ impressions, clicks, leads, clients, roas, cpl, loading = false, hasSnapshot = true, unavailableReason }: Props) {
-  const display = (value: string) => !hasSnapshot
+export function DashboardReferenceDeck({ impressions, clicks, leads, clients, roas, cpl, loading = false, hasSnapshot = true, persistedSnapshotAvailable = false, unavailableReason }: Props) {
+  const display = (value: string) => !hasSnapshot && !persistedSnapshotAvailable
     ? (loading ? "Aguardando sincronização" : unavailableReason || "Indisponível")
     : value;
   const cards = [

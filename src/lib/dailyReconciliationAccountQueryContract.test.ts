@@ -18,4 +18,14 @@ describe("GRO-JOBS-003 — daily-reconciliation não descarta falha ao listar ad
     expect(retryJob).toContain("candidates: accounts.length");
     expect(retryJob).not.toMatch(/candidates:\s*accounts\?\.length\s*\?\?\s*0/);
   });
+
+  it("GRO-JOBS-003-A — rejeita lista de contas Meta não-array sem erro de consulta", () => {
+    expect(retryJob).toMatch(/!Array\.isArray\(accounts\)/);
+    expect(retryJob).toMatch(/throw\s+new\s+Error\("Lista de contas Meta/);
+  });
+
+  it("GRO-JOBS-003-B — lança erro quando alguma conta Meta falha na retry (não mascara sucesso parcial)", () => {
+    expect(retryJob).toMatch(/errors\.length\s*>\s*0/);
+    expect(retryJob).toMatch(/throw\s+new\s+Error\([`"]Falha na retry de Meta/);
+  });
 });

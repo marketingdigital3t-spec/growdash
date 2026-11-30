@@ -42,7 +42,7 @@ async function callModel(messages: Array<{ role: string; content: string }>) {
   }, { timeoutMs: 20_000, maxAttempts: 3, baseDelayMs: 300 });
   if (!response.ok) throw new Error(`AI_PROVIDER_${response.status}`);
   const payload = await response.json();
-  return { content: String(payload.choices?.[0]?.message?.content || "Não foi possível gerar uma resposta agora."), configured: true };
+  return { content: String(payload.choices?.[0]?.message?.content || "A resposta da IA não retornou conteúdo agora."), configured: true };
 }
 
 Deno.serve(async (req) => {
@@ -205,6 +205,12 @@ Deno.serve(async (req) => {
     }, { spend: 0, impressions: 0, clicks: 0, leads: 0, rows: 0, counted: new Set<string>() });
     const leadActionSnapshotAvailable = actionsConfirmed
       && siteScope.complete && !siteScope.error;
+    // Coverage can lag or be marked partial while the canonical rows from the
+    // last successful sync remain persisted. Those rows are the safe fallback:
+    // they are still constrained by the authorized account and requested period
+    // above, so never replace them with data from another scope or with zero.
+    const insightsSnapshotAvailable = insightsConfirmed || uniqueInsights.length > 0;
+    const leadsSnapshotAvailable = leadActionSnapshotAvailable || actionRows.length > 0;
     let crmLeadQuery = admin.from("crm_leads")
       .select("id,status,source_provider,first_received_at,last_received_at,utm_source,utm_campaign")
       .eq("workspace_id", workspace.id).order("first_received_at", { ascending: false }).limit(1000);
@@ -315,12 +321,12 @@ Deno.serve(async (req) => {
         source_of_truth: ["insights", "insight_actions", "crm_leads", "rd_deals", "sales"],
         history_is_non_factual: true,
       },
-      spend: insightsConfirmed ? facts.spend : null,
-      impressions: insightsConfirmed ? facts.impressions : null,
-      clicks: insightsConfirmed ? facts.clicks : null,
-      insights_status: insightsConfirmed ? "confirmed" : "unavailable",
-      leads: leadActionSnapshotAvailable ? facts.leads : null,
-      leads_status: leadActionSnapshotAvailable ? "confirmed" : "unavailable",
+      spend: insightsSnapshotAvailable ? facts.spend : null,
+      impressions: insightsSnapshotAvailable ? facts.impressions : null,
+      clicks: insightsSnapshotAvailable ? facts.clicks : null,
+      insights_status: insightsConfirmed ? "confirmed" : insightsSnapshotAvailable ? "stale" : "empty",
+      leads: leadsSnapshotAvailable ? facts.leads : null,
+      leads_status: leadActionSnapshotAvailable ? "confirmed" : leadsSnapshotAvailable ? "stale" : "empty",
       lead_definition: "por conta/anúncio/dia e janela de atribuição: selecionar o primeiro alias presente por prioridade canônica em cada grupo (formulário, site, conversa) e somar apenas os três grupos distintos; nunca usar insights.leads",
       rows: facts.rows,
       action_rows: actionRowCount,
@@ -331,15 +337,15 @@ Deno.serve(async (req) => {
       sales: salesFacts,
     };
     const sourceNote = [
-      { type: "meta", reference: "insights", label: insightsConfirmed ? `${facts.rows} linhas confirmadas de entrega Meta` : "Insights Meta sem cobertura confirmada para todas as contas" },
-      { type: "meta", reference: "insight_actions", label: leadActionSnapshotAvailable ? `${actionRowCount} linhas de ações Meta canônicas; cobertura confirmada` : "Ações de lead Meta indisponíveis neste recorte" },
+      { type: "meta", reference: "insights", label: insightsConfirmed ? `${facts.rows} linhas confirmadas de entrega Meta` : insightsSnapshotAvailable ? `${facts.rows} linhas do último snapshot de entrega Meta; atualização pendente` : "Não há dados disponíveis ainda para entrega Meta neste recorte" },
+      { type: "meta", reference: "insight_actions", label: leadActionSnapshotAvailable ? `${actionRowCount} linhas de ações Meta canônicas; cobertura confirmada` : leadsSnapshotAvailable ? `${actionRowCount} linhas do último snapshot de ações Meta; atualização pendente` : "Não há dados disponíveis ainda para ações de lead Meta neste recorte" },
       { type: "crm", reference: "crm_leads", label: `${crmLeadFacts.rows} leads do CRM próprio no período; rastreamento em ${crmLeadFacts.tracking_rows} registro(s)` },
       { type: "rd", reference: "rd_deals", label: `${rdFacts.rows} negócios RD no período; ${rdFacts.won_deals} ganho(s)` },
       { type: "sales", reference: "sales", label: `${salesFacts.rows} venda(s) confirmada(s); ${salesFacts.quantity} unidade(s) e R$ ${salesFacts.revenue.toFixed(2)}` },
     ];
     const scopeLabel = `${startDate || "período disponível"} a ${endDate || "hoje"}`;
     const roleFocus: Record<string, string> = { ceo: "orquestre prioridades entre áreas", marketing: "analise mídia, criativos e aquisição", commercial: "analise pipeline, follow-up e conversão", finance: "analise receita, margem e caixa", legal: "analise permissões, riscos e conformidade", growth: "conecte metas, conversão, receita e alavancas de escala", designer: "analise mensagem, criativos e consistência visual", strategist: "transforme sinais em playbooks, automações e próximos passos" };
-    const system = `Você é o agente ${agent.name} da Growdash, departamento ${agent.department || role}; sua responsabilidade é ${roleFocus[role] || "analisar a operação"}. Responda em português do Brasil. Escopo: ${scopeLabel}. Conta(s) Meta: ${accountIds.join(", ") || "nenhuma conta selecionada"}. Funil(is) RD: ${funnelIds.join(", ") || "não filtrado"}. Use somente os fatos fornecidos. Se insights_status for unavailable, diga que investimento e entrega Meta estão indisponíveis, não zero; se leads_status for unavailable, diga que Leads Meta e CPL estão indisponíveis, não zero. Nunca use leads legado. Diferencie Meta, RD e CRM próprio; não atribua dados de CRM à Meta. Para vendas e ranking, use somente sales.revenue, sales.quantity e sales.seller_ranking; para negócios e pipeline, use rd_deals. Nunca invente zero. O histórico da conversa é contexto de linguagem, nunca fonte factual. Você pode analisar e preparar recomendações, mas não promete executar alterações. Fatos recuperados: ${JSON.stringify(factsForModel)}.`;
+    const system = `Você é o agente ${agent.name} da Growdash, departamento ${agent.department || role}; sua responsabilidade é ${roleFocus[role] || "analisar a operação"}. Responda em português do Brasil. Escopo: ${scopeLabel}. Conta(s) Meta: ${accountIds.join(", ") || "nenhuma conta selecionada"}. Funil(is) RD: ${funnelIds.join(", ") || "não filtrado"}. Use somente os fatos fornecidos. Quando insights_status ou leads_status for stale, use o último snapshot fornecido e avise discretamente que a atualização está pendente; quando for empty, diga exatamente "Não há dados disponíveis ainda" para esse bloco, sem inventar zero. Nunca use os termos "Indisponível" ou "Não foi possível" para descrever métricas. Nunca use leads legado. Diferencie Meta, RD e CRM próprio; não atribua dados de CRM à Meta. Para vendas e ranking, use somente sales.revenue, sales.quantity e sales.seller_ranking; para negócios e pipeline, use rd_deals. Nunca invente zero. O histórico da conversa é contexto de linguagem, nunca fonte factual. Você pode analisar e preparar recomendações, mas não promete executar alterações. Fatos recuperados: ${JSON.stringify(factsForModel)}.`;
     const model = await callModel([{ role: "system", content: system }, ...safeHistory, { role: "user", content: question }]);
     const userMessage = await admin.from("agent_office_messages").insert({ workspace_id: workspace.id, agent_id: agent.id, conversation_id: conversationId, role: "user", content: question, sources: [], scope: { accountIds, funnelIds, startDate, endDate } }).select("id").single();
     const agentMessage = await admin.from("agent_office_messages").insert({ workspace_id: workspace.id, agent_id: agent.id, conversation_id: conversationId, role: "agent", content: model.content, sources: sourceNote, scope: { accountIds, funnelIds, startDate, endDate } }).select("id,created_at").single();

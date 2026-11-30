@@ -164,16 +164,23 @@ Deno.serve(async (req) => {
       .select("id, name, last_sync_success_at, last_sync_error_code")
       .or(`last_sync_success_at.is.null,last_sync_success_at.lt.${cutoff},last_sync_error_code.not.is.null`);
     if (accountsError) throw new Error(`Não foi possível listar contas Meta para retry: ${accountsError.message}`);
+    if (!Array.isArray(accounts)) throw new Error("Lista de contas Meta retornou sem dados (não é um array)");
 
     let retried = 0;
     const errors: string[] = [];
-    for (const acc of accounts ?? []) {
+    for (const acc of accounts) {
       // Retry once; sync function handles its own state
       const r = await invokeFn("sync-meta-insights", { ad_account_id: acc.id, days: 7 });
       if (r.ok) retried++;
       else errors.push(`${acc.name}: ${r.status}`);
     }
-    return { processed: retried, metadata: { candidates: accounts.length, errors } };
+    if (errors.length > 0) {
+      // Falha parcial de contas Meta: não mascara como sucesso total.
+      // Lançar faz o runJob marcar ok:false, e o cálculo de failed (linha 179)
+      // downgradeia a resposta geral do daily-reconciliation para partial (207).
+      throw new Error(`Falha na retry de Meta: ${errors.length} de ${accounts.length} conta(s) não sincronizaram`);
+    }
+    return { processed: retried, metadata: { candidates: accounts.length, processed: retried, errors } };
   }));
 
   const failed = results.filter((result) => (result as { ok?: boolean })?.ok === false).length;

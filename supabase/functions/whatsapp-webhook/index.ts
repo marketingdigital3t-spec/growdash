@@ -7,6 +7,17 @@ import { fetchWithTimeout } from "../../../src/lib/syncReliabilityPolicy.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "x-whatsapp-verify-token, x-hub-signature-256, authorization, content-type" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+const pendingSyncResponse = (conversationId: string | null, snapshot: unknown, results: Array<Record<string, unknown>>, meta: { retryable: boolean } = { retryable: true }) => ({
+  received: true,
+  conversation_id: conversationId,
+  snapshot: conversationId ? snapshot : null,
+  sync_pending: true,
+  stale: Boolean(conversationId),
+  ...meta,
+  notice: conversationId ? "Exibindo o último estado salvo; a sincronização será retomada." : "Não há dados disponíveis ainda",
+  processed_workflows: results.length,
+  results,
+});
 const sha256 = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 function parseSafeDate(timestamp: unknown): string {
@@ -142,13 +153,13 @@ Deno.serve(async (req) => {
             await fetchWithTimeout(`${Deno.env.get("SUPABASE_URL")}/functions/v1/whatsapp-agent-reply`, { method: "POST", headers: { "Content-Type": "application/json", "x-growdash-internal-secret": internalSecret }, body: JSON.stringify({ conversation_id: conversation.id, trigger_message_id: message.id }) }, 15_000);
           } catch (error) {
             await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: error instanceof Error ? error.message : "Falha ao iniciar o agente", processed_at: null }).eq("provider", "official_meta").eq("external_event_id", externalId);
-            return json({ error: "Agente WhatsApp indisponível", retryable: true }, 503);
+            return json(pendingSyncResponse(conversation.id, { id: message.id, type: message.type || "text", body: text, direction: "inbound", sent_at: messageDate }, results), 503);
           }
         }
         const matching = matchingWorkflowAutomations(automations || [], { type: "whatsapp_message", id: String(message.id || ""), text: text || "", whatsapp_number_id: String(number.id), phone_number_id: String(phoneNumberId) });
         if (matching.length && internalSecret.length < 24) {
           await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: "AUTOMATION_INTERNAL_SECRET não configurado", processed_at: null }).eq("provider", "official_meta").eq("external_event_id", externalId);
-          return json({ error: "Automação WhatsApp indisponível", retryable: true }, 503);
+          return json(pendingSyncResponse(conversation.id, { id: message.id, type: message.type || "text", body: text, direction: "inbound", sent_at: messageDate }, results), 503);
         }
         for (const automation of matching) {
           try {
@@ -156,12 +167,12 @@ Deno.serve(async (req) => {
             const data = await response.json().catch(() => ({}));
             if (!response.ok) {
               await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: "Falha retryable ao executar automação", processed_at: null }).eq("provider", "official_meta").eq("external_event_id", externalId);
-              return json({ error: "Automação WhatsApp indisponível", retryable: true }, 503);
+              return json(pendingSyncResponse(conversation.id, { id: message.id, type: message.type || "text", body: text, direction: "inbound", sent_at: messageDate }, results), 503);
             }
             results.push({ automation_id: automation.id, event_id: message.id, status: data?.status || "processed", detail: data?.error || null });
           } catch {
             await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: "Timeout ou falha retryable ao executar automação", processed_at: null }).eq("provider", "official_meta").eq("external_event_id", externalId);
-            return json({ error: "Automação WhatsApp indisponível", retryable: true }, 503);
+            return json(pendingSyncResponse(conversation.id, { id: message.id, type: message.type || "text", body: text, direction: "inbound", sent_at: messageDate }, results), 503);
           }
         }
         const { error: processedEventError } = await admin.from("whatsapp_webhook_events").update({ status: "processed", error_message: null, processed_at: new Date().toISOString() }).eq("provider", "official_meta").eq("external_event_id", externalId);
