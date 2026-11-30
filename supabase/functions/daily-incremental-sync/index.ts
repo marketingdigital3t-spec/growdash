@@ -90,12 +90,21 @@ function isIsoDate(value: unknown): value is string {
     Number.isFinite(Date.parse(`${value}T00:00:00-03:00`));
 }
 
+// Scoped secret used by internal functions that authenticate with the cron
+// secret instead of the master service role key. The database ledger is the
+// source of truth; the environment variable is the fallback.
+async function resolveInternalCronSecret(admin: { schema: (schema: string) => { from: (table: string) => any } }): Promise<string> {
+  const { data } = await admin.schema("private").from("daily_incremental_sync_config").select("cron_secret").eq("singleton", true).maybeSingle();
+  return String(data?.cron_secret || Deno.env.get("CRON_SECRET") || "");
+}
+
 async function callFunction(
   baseUrl: string,
   serviceKey: string,
   functionName: string,
   body: Record<string, unknown>,
   timeoutMs = 45_000,
+  internalCronSecret = "",
 ): Promise<FunctionResult> {
   const startedAt = Date.now();
   const controller = new AbortController();
@@ -107,6 +116,10 @@ async function callFunction(
         "Authorization": `Bearer ${serviceKey}`,
         "apikey": serviceKey,
         "Content-Type": "application/json",
+        // Internal functions that authenticate with the scoped cron secret
+        // read it from this header. Sending it keeps the master service role
+        // key out of the request path for those endpoints.
+        ...(internalCronSecret ? { "x-cron-secret": internalCronSecret } : {}),
       },
       body: JSON.stringify(body),
       signal: controller.signal,
@@ -554,6 +567,7 @@ Deno.serve(async (req) => {
         body: { skipped: "heavy_resync_requires_explicit_service_request" },
       };
     const rdFailed = rdResults.filter((result) => !result.ok);
+    const internalCronSecret = await resolveInternalCronSecret(admin);
     const rdMetricReconciliation = await callFunction(
       supabaseUrl,
       serviceKey,
@@ -563,6 +577,7 @@ Deno.serve(async (req) => {
       // slow audit must not hold the whole five-minute worker past the
       // gateway's 150s idle limit; the next cycle can retry it safely.
       5_000,
+      internalCronSecret,
     );
     // Insights is the primary KPI snapshot. Leads/forms and hourly remain
     // observable auxiliary blocks and are retried without downgrading valid

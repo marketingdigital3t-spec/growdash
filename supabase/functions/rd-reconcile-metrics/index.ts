@@ -5,13 +5,45 @@ import { secretsMatch } from "../_shared/secretsMatch.ts";
 const url = Deno.env.get("SUPABASE_URL")!;
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const admin = createClient(url, serviceKey);
-const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type" };
+const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-cron-secret" };
 
-async function reprocessMissingDeals(funnel: { id: string; user_id: string }, dealIds: string[]) {
+// The service role key is the highest-privilege credential in the platform:
+// it bypasses RLS entirely. It must never double as the caller's credential,
+// otherwise every internal caller has to carry the master key and any log,
+// proxy or trace that captures the header hands out full database access.
+//
+// This function therefore authenticates callers with the scoped cron secret,
+// the same credential the other internal orchestrators already use. The
+// service role key stays inside the runtime and is only used to build the
+// administrative client below.
+const reconcileSecret = Deno.env.get("RD_RECONCILE_SECRET") || Deno.env.get("CRON_SECRET") || "";
+
+/**
+ * Resolve the secret that authorizes this call. The scoped secret is accepted
+ * from the `x-cron-secret` header or the bearer token, and the database-held
+ * cron secret is the fallback source of truth — same pattern as
+ * `workflow-scheduler` and `agent-office-orchestrator`. The service role key
+ * is never an accepted caller credential.
+ */
+async function authorizeCaller(req: Request): Promise<string | null> {
+  const bearer = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  const cronHeader = (req.headers.get("x-cron-secret") || "").trim();
+  const supplied = cronHeader || bearer;
+  if (!supplied) return null;
+  if (reconcileSecret && secretsMatch(supplied, reconcileSecret)) return supplied;
+  const { data } = await admin.schema("private").from("daily_incremental_sync_config").select("cron_secret").eq("singleton", true).maybeSingle();
+  if (data?.cron_secret && secretsMatch(supplied, data.cron_secret)) return supplied;
+  return null;
+}
+
+async function reprocessMissingDeals(funnel: { id: string; user_id: string }, dealIds: string[], internalSecret: string) {
   if (dealIds.length === 0) return { attempted: 0, ok: true, response: null };
+  // rd-sync-deals accepts the cron secret on the `x-cron-secret` header for
+  // internal calls. Sending the scoped secret here keeps the master service
+  // role key out of every outbound request.
   const response = await fetchWithTimeout(`${url}/functions/v1/rd-sync-deals`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-cron-secret": internalSecret },
     body: JSON.stringify({
       funnel_id: funnel.id,
       deal_ids: dealIds,
@@ -46,7 +78,14 @@ Deno.serve(async (req) => {
   const bearer = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
   // Comparação constant-time: `===` em segredo vaza informação pelo tempo de
   // resposta. O padrão do repositório é `secretsMatch`.
-  if (!secretsMatch(bearer, serviceKey)) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  const callerSecret = await authorizeCaller(req);
+  if (!callerSecret) {
+    console.warn("rd-reconcile-metrics: unauthorized caller", {
+      hasBearer: Boolean(bearer),
+      hasCronSecret: Boolean((req.headers.get("x-cron-secret") || "").trim()),
+    });
+    return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  }
   try {
     const { data: funnels, error: funnelError } = await admin.from("rd_funnels").select("id,user_id,ad_account_id,name").eq("is_active", true).not("rd_funnel_id", "is", null);
     if (funnelError) throw funnelError;
@@ -69,7 +108,7 @@ Deno.serve(async (req) => {
           .filter((sale) => sale.status === "confirmed" && sale.rd_deal_id && Number(sale.gross_revenue || 0) <= 0 && Number(sale.net_revenue || 0) <= 0)
           .map((sale) => String(sale.rd_deal_id).trim())
           .filter((id) => wonIds.has(id));
-        const reprocess = await reprocessMissingDeals(funnel, missing);
+        const reprocess = await reprocessMissingDeals(funnel, missing, callerSecret);
         const hasDivergence = missing.length > 0 || duplicateCount > 0 || financialGapIds.length > 0;
         const row = {
           funnel_id: funnel.id,
