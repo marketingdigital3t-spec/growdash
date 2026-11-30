@@ -1,4 +1,4 @@
-import { parseLocaleAmount } from "./financialAmount";
+import { parseLocaleAmount } from "./financialAmount.ts";
 
 /** Parse invoice amounts without silently choosing a locale for ambiguous grouping. */
 export function validatePublicInvoiceAmount(value: number | null): boolean {

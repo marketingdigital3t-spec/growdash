@@ -1,4 +1,4 @@
-import { parseLocaleAmount } from "./financialAmount";
+import { parseLocaleAmount } from "./financialAmount.ts";
 
 /** Parse only provider labels that explicitly identify an available balance. */
 export function parseAvailableBalance(display: unknown, currency: unknown): number | null {

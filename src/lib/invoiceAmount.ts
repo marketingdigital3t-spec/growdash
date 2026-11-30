@@ -1,4 +1,4 @@
-import { parseLocaleAmount } from "./financialAmount";
+import { parseLocaleAmount } from "./financialAmount.ts";
 
 const MAX_AMOUNT = 10_000_000;
 

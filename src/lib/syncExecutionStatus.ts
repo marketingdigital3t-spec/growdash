@@ -1,4 +1,4 @@
-import type { SyncStatus } from "./syncContract";
+import type { SyncStatus } from "./syncContract.ts";
 
 const KNOWN_STATUSES = new Set<Exclude<SyncStatus, "running">>([
   "success",
