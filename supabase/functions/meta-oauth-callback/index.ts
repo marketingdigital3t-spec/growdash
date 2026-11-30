@@ -86,13 +86,19 @@ Deno.serve(async (req) => {
     const stateHash = await sha256(state);
     const { data: oauthState, error: stateError } = await admin
       .from("meta_oauth_states")
-      .select("state_hash, user_id, expires_at")
+      .select("state_hash, user_id, workspace_id, expires_at")
       .eq("state_hash", stateHash)
       .maybeSingle();
 
     // Consume immediately: a callback can never be replayed, even after an error.
-    if (oauthState) await admin.from("meta_oauth_states").delete().eq("state_hash", stateHash);
-    if (stateError || !oauthState || new Date(oauthState.expires_at).getTime() < Date.now()) {
+    if (oauthState) {
+      const { error: stateDeleteError } = await admin.from("meta_oauth_states").delete().eq("state_hash", stateHash);
+      if (stateDeleteError) {
+        console.error("Could not consume Meta OAuth state", stateDeleteError.code);
+        return resultPage("error", "Não foi possível validar esta tentativa. Inicie a conexão novamente.");
+      }
+    }
+    if (stateError || !oauthState || !oauthState.workspace_id || new Date(oauthState.expires_at).getTime() < Date.now()) {
       return resultPage("error", "Esta tentativa expirou ou já foi utilizada. Inicie a conexão novamente.");
     }
 
@@ -181,33 +187,52 @@ Deno.serve(async (req) => {
         : "Nenhuma conta de anúncio acessível foi encontrada nesse perfil da Meta.");
     }
 
-    const { data: workspaceMembership } = await admin
+    const { data: workspaceMembership, error: membershipError } = await admin
       .from("workspace_members")
       .select("workspace_id")
       .eq("user_id", oauthState.user_id)
+      .eq("workspace_id", oauthState.workspace_id)
       .eq("status", "active")
-      .order("created_at", { ascending: true })
-      .limit(1)
       .maybeSingle();
+    if (membershipError) {
+      console.error("Could not validate Meta OAuth workspace membership", membershipError.code);
+      return resultPage("error", "Não foi possível validar o workspace ativo.");
+    }
+    if (!workspaceMembership) {
+      return resultPage("error", "O workspace ativo não está mais disponível para concluir a conexão.");
+    }
 
     let saved = 0;
     for (const account of accounts) {
       const rawId = String(account.account_id ?? account.id ?? "").replace(/^act_/, "").trim();
       if (!/^\d+$/.test(rawId)) continue;
       const accountId = `act_${rawId}`;
-      const { data: existingRows } = await admin
+      const { data: existingRows, error: existingError } = await admin
         .from("ad_accounts")
-        .select("id,connection_status,last_sync_success_at")
-        .eq("user_id", oauthState.user_id)
+        .select("id,user_id,workspace_id,connection_status,last_sync_success_at")
         .in("account_id", [accountId, rawId])
         .order("connection_status", { ascending: true })
         .order("updated_at", { ascending: false });
+      if (existingError) {
+        console.error("Could not inspect existing Meta account", accountId, existingError.code);
+        continue;
+      }
+      const existingWorkspaceRows = (existingRows || []).filter((row) => row.workspace_id && row.workspace_id !== oauthState.workspace_id);
+      const conflictingLegacyRows = (existingRows || []).filter((row) => !row.workspace_id && row.user_id !== oauthState.user_id);
+      if (existingWorkspaceRows.length > 0 || conflictingLegacyRows.length > 0) {
+        return resultPage("error", "Uma conta Meta já está vinculada a outro workspace ou usuário.");
+      }
+      // A legacy account may be adopted only by its owner. Never re-home a
+      // row owned by another user just because its workspace_id is still null.
       // Prefer an already active canonical row; otherwise reuse the newest
-      // legacy row instead of inserting another copy on every OAuth refresh.
-      const existing = (existingRows || []).sort((a, b) => Number(b.connection_status !== "disconnected") - Number(a.connection_status !== "disconnected"))[0];
+      // eligible legacy row instead of inserting another copy on every OAuth refresh.
+      const eligibleExisting = (existingRows || []).filter((row) =>
+        row.workspace_id === oauthState.workspace_id || (!row.workspace_id && row.user_id === oauthState.user_id));
+      eligibleExisting.sort((a, b) => Number(b.connection_status !== "disconnected") - Number(a.connection_status !== "disconnected"));
+      const existing = eligibleExisting[0];
       const values = {
         user_id: oauthState.user_id,
-        workspace_id: workspaceMembership?.workspace_id ?? null,
+        workspace_id: oauthState.workspace_id,
         account_id: accountId,
         provider_account_id: rawId,
         name: String(account.name ?? accountId).slice(0, 255),
