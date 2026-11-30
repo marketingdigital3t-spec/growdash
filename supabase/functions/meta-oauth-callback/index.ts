@@ -1,6 +1,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { inspectMetaToken } from "../_shared/metaToken.ts";
 import { fetchWithTimeout } from "../../../src/lib/syncReliabilityPolicy.ts";
+import { metaOAuthTokenExchangeErrorMessage } from "../../../src/lib/metaOauthCallbackErrors.ts";
+
+const oauthFailure = (message: string) => {
+  const correlationId = crypto.randomUUID().replace(/[^a-zA-Z0-9-]/g, "").slice(0, 24);
+  return `${message} (ID de correlação: ${correlationId})`;
+};
 
 const resultPage = (status: "success" | "error", message: string, accounts = 0) => {
   const appUrl = (Deno.env.get("GROWDASH_APP_URL") ?? "https://growdash.com.br").replace(/\/$/, "");
@@ -123,8 +129,8 @@ Deno.serve(async (req) => {
     const tokenResult = await tokenResponse.json().catch(() => ({}));
     if (!tokenResponse.ok || !tokenResult.access_token) {
       console.error("Meta short token exchange failed", tokenResult?.error?.code ?? tokenResponse.status);
-      const detail = tokenResult?.error?.message ? ` ${String(tokenResult.error.message)}` : "";
-      return resultPage("error", `A Meta não aceitou a troca do código de autorização.${detail}`);
+      const message = metaOAuthTokenExchangeErrorMessage(tokenResult?.error?.message);
+      return resultPage("error", message);
     }
 
     const longTokenUrl = new URL(`https://graph.facebook.com/${graphVersion}/oauth/access_token`);
@@ -140,13 +146,13 @@ Deno.serve(async (req) => {
 
     const tokenInspection = await inspectMetaToken(accessToken, appId, appSecret);
     if (!tokenInspection.isValid) {
-      return resultPage("error", tokenInspection.errorMessage || "A Meta não confirmou o novo token.");
+      return resultPage("error", oauthFailure("A Meta não confirmou o novo token."));
     }
     // `/me/adaccounts` is the canonical endpoint. For Meta Login for
     // Business, some users only expose assets through their Business Manager;
     // use the business-owned and client-owned collections as a safe fallback.
     const direct = await fetchPagedAccounts(graphVersion, "me/adaccounts", accessToken);
-    if (direct.error) console.warn("Meta direct ad accounts lookup failed; trying Business Manager assets", direct.error);
+    if (direct.error) console.warn("Meta direct ad accounts lookup failed; trying Business Manager assets");
 
     const accountsById = new Map<string, MetaAccount>();
     for (const account of direct.accounts) {
@@ -167,7 +173,7 @@ Deno.serve(async (req) => {
           for (const collection of ["owned_ad_accounts", "client_ad_accounts"]) {
             const page = await fetchPagedAccounts(graphVersion, `${business.id}/${collection}`, accessToken);
             if (page.error) {
-              console.warn("Meta business asset lookup skipped", business.id, collection, page.error);
+              console.warn("Meta business asset lookup skipped", business.id, collection);
               continue;
             }
             for (const account of page.accounts) {
@@ -272,8 +278,7 @@ Deno.serve(async (req) => {
     }
 
     if (saved === 0) {
-      const directDiagnostic = direct.error ? ` consulta direta: ${direct.error}` : " consulta direta sem contas";
-      return resultPage("error", `A Meta não retornou contas de anúncio utilizáveis para este usuário.${directDiagnostic}`);
+      return resultPage("error", oauthFailure("A Meta não retornou contas de anúncio utilizáveis para este usuário."));
     }
     const tokenValidity = tokenInspection.expiresAt
       ? new Date(tokenInspection.expiresAt).toLocaleDateString("pt-BR")
@@ -282,7 +287,7 @@ Deno.serve(async (req) => {
         : "validade não informada pela Meta";
     return resultPage("success", `${saved} conta${saved === 1 ? "" : "s"} de anúncio importada${saved === 1 ? "" : "s"}. Token: ${tokenValidity}.`, saved);
   } catch (error) {
-    console.error("meta-oauth-callback", error);
-    return resultPage("error", "Ocorreu uma falha interna ao concluir a conexão.");
+    console.error("meta-oauth-callback", error instanceof Error ? error.name : "unknown");
+    return resultPage("error", oauthFailure("Ocorreu uma falha interna ao concluir a conexão."));
   }
 });

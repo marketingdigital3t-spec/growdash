@@ -6,12 +6,9 @@ const sha256 = async (value: string) => {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 };
-const instagramError = (payload: any, fallback: string) => {
-  const message = String(payload?.error_message ?? payload?.error_description ?? payload?.error?.message ?? payload?.message ?? "").trim();
-  // Provider responses are displayed in the OAuth popup. Keep diagnostics
-  // useful while preventing accidental reflection of codes or credentials.
-  const safe = message.replace(/(access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|authorization|code)\s*[:=]\s*[^\s,;]+/gi, "$1: [oculto]").slice(0, 240);
-  return safe ? `${fallback}: ${safe}` : fallback;
+const oauthFailure = (message: string) => {
+  const correlationId = crypto.randomUUID().replace(/[^a-zA-Z0-9-]/g, "").slice(0, 24);
+  return `${message} (ID de correlação: ${correlationId})`;
 };
 async function fetchProfile(url: URL, token: string) {
   let lastResponse: Response | null = null;
@@ -67,7 +64,7 @@ Deno.serve(async (req) => {
     const short = await shortResponse.json().catch(() => ({}));
     if (!shortResponse.ok || !short.access_token) {
       console.error("Instagram short token exchange failed", short?.error_type ?? shortResponse.status);
-      return page("error", instagramError(short, "O Instagram não aceitou a troca do código. Confira o App ID, o App Secret e a URL de redirecionamento cadastrada"));
+      return page("error", oauthFailure("O Instagram não aceitou a troca do código de autorização. Verifique a configuração do aplicativo."));
     }
     const longUrl = new URL("https://graph.instagram.com/access_token");
     // The provider contract for this endpoint requires `client_secret` and
@@ -90,7 +87,7 @@ Deno.serve(async (req) => {
     const profileId = String(profile.id ?? profile.user_id ?? "").trim();
     if (!profileResponse?.ok || !profileId) {
       console.error("Instagram profile lookup failed", profile?.error?.code ?? profileResponse?.status);
-      return page("error", instagramError(profile, "A conta foi autorizada, mas o perfil profissional não pôde ser lido. Use uma conta Business ou Creator"));
+      return page("error", oauthFailure("A conta foi autorizada, mas o perfil profissional não pôde ser lido. Use uma conta Business ou Creator."));
     }
     const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
     const integrationValues = { api_token: token, is_active: true, provider_account_id: profileId, token_expires_at: expiresAt, updated_at: new Date().toISOString() };
@@ -104,8 +101,7 @@ Deno.serve(async (req) => {
     if (accountError) throw accountError;
     return page("success", `@${profile.username ?? "perfil"} foi conectado com segurança.`, socialAccount?.id);
   } catch (error) {
-    console.error("instagram-oauth-callback", error);
-    const message = error instanceof Error ? error.message : "Falha interna ao concluir a conexão.";
-    return page("error", `Falha ao concluir a conexão: ${message}`);
+    console.error("instagram-oauth-callback", error instanceof Error ? error.name : "unknown");
+    return page("error", oauthFailure("Falha interna ao concluir a conexão."));
   }
 });
