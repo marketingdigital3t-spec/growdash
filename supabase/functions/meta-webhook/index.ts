@@ -51,9 +51,10 @@ async function enqueueFailedEvent(admin: any, event: { provider_event_id: string
     idempotency_key: idempotencyKey,
     payload_sha256: payloadSha256,
   };
-  const retryable = !["TOKEN_EXPIRED", "PERMISSION_DENIED", "CONTRACT_INVALID", "UNKNOWN"].includes(errorCode);
+  const retryable = error instanceof Error && error.name === "MetaWebhookPersistenceError"
+    || !["TOKEN_EXPIRED", "PERMISSION_DENIED", "CONTRACT_INVALID", "UNKNOWN"].includes(errorCode);
   if (retryable) {
-    await admin.from("sync_event_outbox").upsert({
+    const { error: outboxError } = await admin.from("sync_event_outbox").upsert({
       ...common,
       payload: event.payload,
       status: "pending",
@@ -62,13 +63,15 @@ async function enqueueFailedEvent(admin: any, event: { provider_event_id: string
       last_error_message: message,
       next_attempt_at: new Date(Date.now() + 60_000).toISOString(),
     }, { onConflict: "idempotency_key" });
+    if (outboxError) throw outboxError;
   } else {
-    await admin.from("sync_event_dead_letters").upsert({
+    const { error: deadLetterError } = await admin.from("sync_event_dead_letters").upsert({
       ...common,
       error_code: errorCode,
       error_message: message,
       attempts: 1,
     }, { onConflict: "idempotency_key" });
+    if (deadLetterError) throw deadLetterError;
   }
   return { errorCode, retryable };
 }
@@ -314,7 +317,7 @@ Deno.serve(async (req) => {
           ad_name: messageAttribution.ad_name || enriched.ad_name || null,
         };
       }
-      const { data, error } = await admin.from("meta_webhook_events").insert({
+      let { data, error } = await admin.from("meta_webhook_events").insert({
         workspace_id: account?.workspace_id ?? null,
         ad_account_id: account?.id ?? null,
         provider_event_id: event.provider_event_id,
@@ -322,9 +325,31 @@ Deno.serve(async (req) => {
         payload_sha256: await sha256(eventPayload),
         payload: event.payload,
         attempts: 1,
-      }).select("id").maybeSingle();
+      }).select("id,processed_at,attempts").maybeSingle();
       if (error && !/duplicate|unique/i.test(error.message)) throw error;
-      if (!data) continue;
+      if (error && /duplicate|unique/i.test(error.message)) {
+        const existing = await admin
+          .from("meta_webhook_events")
+          .select("id,processed_at,attempts")
+          .eq("provider_event_id", event.provider_event_id)
+          .eq("event_type", event.event_type)
+          .maybeSingle();
+        if (existing.error) throw existing.error;
+        if (!existing.data) throw new Error("Evento Meta duplicado sem registro persistido");
+        if (existing.data.processed_at) continue;
+        const resumed = await admin
+          .from("meta_webhook_events")
+          .update({ attempts: Number(existing.data.attempts || 0) + 1, error_message: null })
+          .eq("id", existing.data.id)
+          .eq("attempts", Number(existing.data.attempts || 0))
+          .is("processed_at", null)
+          .select("id,processed_at,attempts")
+          .maybeSingle();
+        if (resumed.error) throw resumed.error;
+        if (!resumed.data) throw new Error("Evento Meta pendente foi reclamado por outra execução");
+        data = resumed.data;
+      }
+      if (!data) throw new Error("Evento Meta não foi persistido");
       inserted++;
       if (leadId && account) {
         try {
@@ -366,12 +391,24 @@ Deno.serve(async (req) => {
           // remains safely stored and the next RD webhook can retry it.
           rdTracking.push(await syncMetaLeadToRD(admin, String(lead.id ?? leadId)));
           workflowTracking.push(...await dispatchLeadWorkflows(admin, account.workspace_id, lead, event.provider_event_id));
-          await admin.from("meta_webhook_events").update({ processed_at: new Date().toISOString(), error_message: null }).eq("id", data.id);
+          const { error: processedUpdateError } = await admin.from("meta_webhook_events").update({ processed_at: new Date().toISOString(), error_message: null }).eq("id", data.id);
+          if (processedUpdateError) {
+            const terminalPersistenceError = new Error(processedUpdateError.message || "Falha ao persistir estado processado do webhook Meta");
+            terminalPersistenceError.name = "MetaWebhookPersistenceError";
+            throw terminalPersistenceError;
+          }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           errors.push(`${event.provider_event_id}: ${message}`);
-          await admin.from("meta_webhook_events").update({ error_message: message }).eq("id", data.id);
-          await enqueueFailedEvent(admin, event, account, error);
+          const { error: failedUpdateError } = await admin.from("meta_webhook_events").update({ error_message: message }).eq("id", data.id);
+          let enqueueError: unknown = null;
+          try {
+            await enqueueFailedEvent(admin, event, account, error);
+          } catch (recoveryError) {
+            enqueueError = recoveryError;
+          }
+          if (enqueueError) throw enqueueError;
+          if (failedUpdateError) throw failedUpdateError;
         }
       } else if (!leadId) {
         // Click-to-message webhooks do not expose a Meta Lead ID, but their
@@ -391,7 +428,8 @@ Deno.serve(async (req) => {
           });
           rdTracking.push(await syncCrmLeadToRD(admin, String(crmLead.id)));
         }
-        await admin.from("meta_webhook_events").update({ processed_at: new Date().toISOString(), error_message: null }).eq("id", data.id);
+        const { error: processedMessagingUpdateError } = await admin.from("meta_webhook_events").update({ processed_at: new Date().toISOString(), error_message: null }).eq("id", data.id);
+        if (processedMessagingUpdateError) throw processedMessagingUpdateError;
       }
     }
     await finishSyncExecution(admin, syncRunId, {
