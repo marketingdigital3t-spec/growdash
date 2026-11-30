@@ -35,17 +35,40 @@ async function runJob(jobName: string, fn: () => Promise<{ processed: number; me
   const runId = run?.id;
   try {
     const { processed, metadata } = await fn();
-    await admin
+    const { data: successUpdate, error: successUpdateError } = await admin
       .from("job_runs")
       .update({ status: "success", finished_at: new Date().toISOString(), processed_count: processed, metadata: metadata ?? null })
-      .eq("id", runId);
+      .eq("id", runId)
+      .select("id")
+      .maybeSingle();
+    if (successUpdateError || !successUpdate) {
+      return {
+        jobName,
+        ok: false,
+        pending: true,
+        retryable: true,
+        error: `Não foi possível persistir o sucesso do job: ${successUpdateError?.message ?? "nenhuma linha foi atualizada"}`,
+      };
+    }
     return { jobName, ok: true, processed, metadata };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    await admin
+    const { data: errorUpdate, error: errorUpdateError } = await admin
       .from("job_runs")
       .update({ status: "error", finished_at: new Date().toISOString(), error_message: msg })
-      .eq("id", runId);
+      .eq("id", runId)
+      .select("id")
+      .maybeSingle();
+    if (errorUpdateError || !errorUpdate) {
+      return {
+        jobName,
+        ok: false,
+        pending: true,
+        retryable: true,
+        error: `Não foi possível persistir a falha do job: ${errorUpdateError?.message ?? "nenhuma linha foi atualizada"}`,
+        original_error: msg,
+      };
+    }
     return { jobName, ok: false, error: msg };
   }
 }
@@ -136,10 +159,11 @@ Deno.serve(async (req) => {
   // 3) Retry Meta sync for accounts with errors or stale syncs (>24h)
   results.push(await runJob("meta-sync-retry", async () => {
     const cutoff = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-    const { data: accounts } = await admin
+    const { data: accounts, error: accountsError } = await admin
       .from("ad_accounts")
       .select("id, name, last_sync_success_at, last_sync_error_code")
       .or(`last_sync_success_at.is.null,last_sync_success_at.lt.${cutoff},last_sync_error_code.not.is.null`);
+    if (accountsError) throw new Error(`Não foi possível listar contas Meta para retry: ${accountsError.message}`);
 
     let retried = 0;
     const errors: string[] = [];
@@ -149,7 +173,7 @@ Deno.serve(async (req) => {
       if (r.ok) retried++;
       else errors.push(`${acc.name}: ${r.status}`);
     }
-    return { processed: retried, metadata: { candidates: accounts?.length ?? 0, errors } };
+    return { processed: retried, metadata: { candidates: accounts.length, errors } };
   }));
 
   const failed = results.filter((result) => (result as { ok?: boolean })?.ok === false).length;

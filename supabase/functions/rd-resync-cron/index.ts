@@ -68,22 +68,43 @@ Deno.serve(async (req) => {
 
     for (const f of funnels || []) {
       try {
-        // Pull deal ids that are either recently updated or still open/won (so stage changes propagate)
-        const ids: string[] = [];
-        for (let offset = 0; ; offset += PAGE_SIZE) {
-          const { data: rows, error: rowsError } = await admin
-            .from("rd_deals")
-            .select("rd_deal_id, stage_updated_at, lead_created_at, stage_bucket")
-            .eq("rd_funnel_id", f.id)
-            .or(`stage_updated_at.gte.${cutoff},lead_created_at.gte.${cutoff},stage_bucket.in.(open,won)`)
-            .range(offset, offset + PAGE_SIZE - 1);
-          if (rowsError) throw rowsError;
-          ids.push(...(rows || []).map((r: any) => r.rd_deal_id).filter(Boolean));
-          if (!rows || rows.length < PAGE_SIZE) break;
-        }
+        const cursorKey = `rd-resync-cron|${f.id}`;
+        const { data: storedCursor, error: cursorError } = await admin
+          .from("rd_sync_cursors")
+          .select("next_page")
+          .eq("scope_key", cursorKey)
+          .maybeSingle();
+        if (cursorError) throw cursorError;
+        const page = Math.max(1, Number(storedCursor?.next_page) || 1);
+
+        // Pull one deterministically ordered page; the durable cursor resumes the next run.
+        const { data: rows, error: rowsError } = await admin
+          .from("rd_deals")
+          .select("rd_deal_id, stage_updated_at, lead_created_at, stage_bucket")
+          .eq("rd_funnel_id", f.id)
+          .or(`stage_updated_at.gte.${cutoff},lead_created_at.gte.${cutoff},stage_bucket.in.(open,won)`)
+          .order("rd_deal_id", { ascending: true })
+          .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
+        if (rowsError) throw rowsError;
+        const ids = (rows || []).map((r: any) => r.rd_deal_id).filter(Boolean);
         if (ids.length === 0) {
+          const { error: clearError } = await admin.from("rd_sync_cursors").delete().eq("scope_key", cursorKey);
+          if (clearError) throw clearError;
           summary.push({ funnel_id: f.id, name: f.name, dispatched: 0 });
           continue;
+        }
+
+        // Materialize the checkpoint before dispatch so the post-dispatch CAS is durable.
+        if (!storedCursor) {
+          const { error: seedError } = await admin.from("rd_sync_cursors").insert({
+            scope_key: cursorKey,
+            funnel_id: f.id,
+            rd_connection_id: f.rd_connection_id,
+            segment: "recent-or-open",
+            next_page: page,
+            status: "partial",
+          });
+          if (seedError) throw seedError;
         }
 
         const resp = await fetchWithTimeout(`${SUPABASE_URL}/functions/v1/rd-sync-deals`, {
@@ -100,7 +121,20 @@ Deno.serve(async (req) => {
             cron_trigger: true,
           }),
         }, 15_000);
+        if (!resp.ok) throw new Error(`rd-sync-deals returned ${resp.status}`);
         const json = await resp.json().catch(() => ({}));
+        if (rows.length < PAGE_SIZE) {
+          const { error: deleteError } = await admin.from("rd_sync_cursors").delete().eq("scope_key", cursorKey).eq("next_page", page);
+          if (deleteError) throw deleteError;
+        } else {
+          const { data: advancedCursor, error: advanceError } = await admin.from("rd_sync_cursors").update({
+            next_page: page + 1,
+            status: "partial",
+            last_error: null,
+          }).eq("scope_key", cursorKey).eq("next_page", page).select("scope_key").maybeSingle();
+          if (advanceError) throw advanceError;
+          if (!advancedCursor) throw new Error("rd-resync-cron cursor changed before checkpoint");
+        }
         summary.push({
           funnel_id: f.id,
           name: f.name,

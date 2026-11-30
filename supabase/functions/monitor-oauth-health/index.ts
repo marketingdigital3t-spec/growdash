@@ -186,9 +186,14 @@ Deno.serve(async (req) => {
           ? { connection_status: "connected", last_sync_error: null, last_sync_error_code: null }
           : {}),
       };
+      let persistFailed = false;
       let accountUpdate = admin.from("ad_accounts").update(healthUpdate).eq("id", account.id);
       if (requestedUserId) accountUpdate = accountUpdate.eq("user_id", requestedUserId);
-      await accountUpdate;
+      const { error: accountUpdateError } = await accountUpdate;
+      if (accountUpdateError) {
+        console.error("monitor-oauth-health: account update failed", account.id, accountUpdateError);
+        persistFailed = true;
+      }
       if (check.status === "permission_removed" && account.connection_status !== "disconnected") {
         let permissionUpdate = admin.from("ad_accounts").update({
           connection_status: "blocked",
@@ -196,21 +201,32 @@ Deno.serve(async (req) => {
           last_sync_error_code: 200,
         }).eq("id", account.id).neq("connection_status", "disconnected");
         if (requestedUserId) permissionUpdate = permissionUpdate.eq("user_id", requestedUserId);
-        await permissionUpdate;
+        const { error: permissionUpdateError } = await permissionUpdate;
+        if (permissionUpdateError) {
+          console.error("monitor-oauth-health: account permission update failed", account.id, permissionUpdateError);
+          persistFailed = true;
+        }
       }
       const workspaceId = String(account.workspace_id || workspaceByUser.get(String(account.user_id)) || membership || "");
-      if (workspaceId) await admin.from("oauth_health_events").insert({
-        workspace_id: workspaceId,
-        ad_account_id: account.id,
-        provider: "meta_ads",
-        status: check.status,
-        missing_permissions: check.details.missing_permissions ?? [],
-        details: check.details,
-      });
+      if (workspaceId) {
+        const { error: accountEventError } = await admin.from("oauth_health_events").insert({
+          workspace_id: workspaceId,
+          ad_account_id: account.id,
+          provider: "meta_ads",
+          status: check.status,
+          missing_permissions: check.details.missing_permissions ?? [],
+          details: check.details,
+        });
+        if (accountEventError) {
+          console.error("monitor-oauth-health: account event insert failed", account.id, accountEventError);
+          persistFailed = true;
+        }
+      }
       results.push({
         id: account.id,
         provider: "meta_ads",
-        status: check.status,
+        status: persistFailed ? "persist_failed" : check.status,
+        ...(persistFailed ? { retryable: true } : {}),
         missing_permissions: check.details.missing_permissions ?? [],
         optional_missing_permissions: check.details.optional_missing_permissions ?? [],
         ...(recoverPermissionBlock || recoverTransientSyncError ? { connection_restored: true } : {}),
@@ -247,26 +263,44 @@ Deno.serve(async (req) => {
         }
       }
       const checkedAt = new Date().toISOString();
+      let persistFailed = false;
       let integrationUpdate = admin.from("integrations").update({
         permission_health: check.status,
         last_permission_check_at: checkedAt,
         last_health_error: ["error", "reauthorization_required"].includes(check.status) ? String(check.details.reason || "Falha ao validar a autorização") : null,
       }).eq("id", integration.id);
       if (requestedUserId) integrationUpdate = integrationUpdate.eq("user_id", requestedUserId);
-      await integrationUpdate;
+      const { error: integrationUpdateError } = await integrationUpdate;
+      if (integrationUpdateError) {
+        console.error("monitor-oauth-health: integration update failed", integration.id, integrationUpdateError);
+        persistFailed = true;
+      }
       const workspaceId = String(workspaceByUser.get(String(integration.user_id)) || membership || "");
-      if (workspaceId) await admin.from("oauth_health_events").insert({
-        workspace_id: workspaceId,
-        integration_id: integration.id,
+      if (workspaceId) {
+        const { error: integrationEventError } = await admin.from("oauth_health_events").insert({
+          workspace_id: workspaceId,
+          integration_id: integration.id,
+          provider,
+          status: check.status,
+          missing_permissions: check.details.missing_permissions ?? [],
+          details: check.details,
+        });
+        if (integrationEventError) {
+          console.error("monitor-oauth-health: integration event insert failed", integration.id, integrationEventError);
+          persistFailed = true;
+        }
+      }
+      results.push({
+        id: integration.id,
         provider,
-        status: check.status,
+        status: persistFailed ? "persist_failed" : check.status,
+        ...(persistFailed ? { retryable: true } : {}),
         missing_permissions: check.details.missing_permissions ?? [],
-        details: check.details,
       });
-      results.push({ id: integration.id, provider, status: check.status, missing_permissions: check.details.missing_permissions ?? [] });
     }
 
-    return json({ checked: results.length, results, scope: requestedUserId ? "user" : "all" });
+    const hasPersistenceFailure = results.some((result) => result.status === "persist_failed");
+    return json({ checked: results.length, results, scope: requestedUserId ? "user" : "all", partial: hasPersistenceFailure }, hasPersistenceFailure ? 503 : 200);
   } catch (error) {
     console.error("monitor-oauth-health", error);
     return json({ error: error instanceof Error ? error.message : "Falha interna ao verificar OAuth" }, 500);
