@@ -23,6 +23,33 @@ Status geral: **Fases 1 a 4 concluídas. Correção de código não executada �
 | `GRO-INTEGRACOES-002` | crítica | `606315ca` | ✅ corrigido e testado |
 | `GRO-MIGRATIONS-001` / `GRO-SEG-003` | crítica | ver seção abaixo | ⚠️ neutralizado no repositório; rotação de histórico pendente de decisão L3 |
 
+### Lote 2 — Correções altas de tenant isolation e autenticação
+
+**Execução:** workflow `correcao-lote-2-tenant-auth` (Run ID `wf_b6ac90d0-d47`), 5 subagentes em paralelo + 5 revisores adversariais, ~32 minutos, 665.046 tokens de subagentes, 330 tool uses. 10/10 agentes concluíram, 0 erros.
+
+| Achado | Correção | Commit | Testes |
+|---|---|---|---|
+| `GRO-EDGE-001` / `GRO-META-005` | State OAuth Meta carrega `workspace_id`; callback falha fechado sem membership | `2fca7e88` | 5 |
+| `GRO-META-001` | `meta-connect-token` usa a coluna `status` correta e resolve membership antes da chamada externa | `e2937d71` | 7 |
+| `GRO-RAGMCP-001` | Vendas do RAG filtradas por workspace; `funnelIds` autorizados antes da consulta | `16abe7a6` | fixture 2 workspaces |
+| `GRO-RAGMCP-002` | MCP exige `workspace_id` declarado (contrato v2) e cache segmentado por sessão | `a70a4b14` | 6 |
+| `GRO-AUTH-001` | MFA `aal2` exigido no back end antes do service role | `8f5dcf31` | JWTs sintéticos |
+
+**Achados adicionais encontrados pela revisão adversarial** (corrigidos pelos revisores, não pelos agentes originais):
+- `GRO-EDGE-001`: `saveError` de escrita parcial era apenas logado; agora falha fechada.
+- `GRO-META-001`: a chamada à API da Meta acontecia **antes** da checagem de membership; `workspace_id` não ia no insert/update, deixando contas legadas sem escopo.
+- `GRO-RAGMCP-001`: faltava barreira para `funnelIds` sem vínculo de workspace.
+- `GRO-RAGMCP-002`: **vazamento cross-tenant na chave de cache** — métricas do workspace B serviam de cache para o workspace A. A chave passou a incluir o workspace da sessão.
+- `GRO-AUTH-001`: o teste não verificava que o client de service role só é construído **após** a barreira AAL2.
+
+**Migration criada:** `supabase/migrations/20261129233500_add_workspace_to_meta_oauth_states.sql` — adiciona `workspace_id` em `public.meta_oauth_states` de forma defensiva (`IF NOT EXISTS`), com FK para `public.workspaces(id)` e índice próprio. Validada com `supabase db push --linked --dry-run`.
+
+**Conflito de timestamp resolvido:** a migration nasceu com `20261129120000`, colidindo com `20261129120000_isolate_kanban_by_workspace.sql`; renomeada para `20261129233500` antes do commit.
+
+**Verificação do lote:** `tsc --noEmit` ✅ · `npm run lint` 0 erros ✅ · `npm run build` ✅ · `git diff --check` ✅ · suíte 1859/1860 (1 falha pré-existente de frontend, `GRO-FE-002`) ✅
+
+> Nota: durante a rodada, `releasePlaceholderGuard.test.ts` falhou uma vez por ler `dist/` desatualizado de um build anterior — e não por defeito do código. Rebuild + reexecução deixou a suíte com a única falha pré-existente.
+
 #### GRO-SEG-001 — service role como credencial de chamada
 
 **Causa:** `rd-reconcile-metrics` usava `SUPABASE_SERVICE_ROLE_KEY` como barreira de autorização (`secretsMatch(bearer, serviceKey)`) e também como `Authorization`/`apikey` na chamada interna ao `rd-sync-deals`. A chave ignora RLS por completo, então todo chamador interno carregava a chave mestra e qualquer log, proxy ou trace que captasse o header entregaria acesso administrativo total ao banco.
