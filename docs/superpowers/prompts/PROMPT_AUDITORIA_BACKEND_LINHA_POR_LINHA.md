@@ -3,6 +3,12 @@
 > **Objetivo:** auditar linha por linha todo o back end da Growdash (Edge Functions, migrations, RAG, MCP, integrações externas, API, loop engineering, autenticação, autorização, observabilidade), produzir achados com evidência de código, gerar um prompt de correção a partir desses achados, e depois corrigir com subagentes em paralelo, testando e verificando antes de finalizar.
 > **Prazo total:** 2h (auditoria) → geração do prompt de correção (25 min) → 3h (correção + teste + verificação).
 > **Idioma de execução:** português-BR.
+>
+> **Auditoria já executada (2026-11-29 → 2026-12-01):** os 61 achados foram corrigidos e
+> publicados. A arquitetura real do back end, os achados com a correção de cada um, os riscos
+> que ficaram pendentes e as lições de método estão consolidados em
+> [`audit/09-inteligencia-consolidada.md`](../../../audit/09-inteligencia-consolidada.md).
+> **Leia esse documento antes de reauditar** — ele evita repetir as mesmas conclusões.
 
 ---
 
