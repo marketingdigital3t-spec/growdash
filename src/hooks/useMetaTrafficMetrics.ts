@@ -152,6 +152,19 @@ export function useMetaTrafficMetrics(scope: MetaTrafficScope, enabled = true): 
     return () => window.clearTimeout(timer);
   }, [isLoading, rows.length, visualScopeKey]);
   const uiIsLoading = isLoading && !visualTimedOut;
+  // The action/lead reconciliation is a paginated query that can stay pending
+  // far longer than the Insights read. Without its own deadline the funnel
+  // keeps showing "Sincronizando…" forever. The same visual deadline used for
+  // the core snapshot applies here: after it expires the UI resolves to the
+  // confirmed snapshot (or to the unavailable state with a reason).
+  const [actionsTimedOut, setActionsTimedOut] = useState(false);
+  const actionsPending = actions.isPending || syncCoverage.isPending;
+  useEffect(() => {
+    setActionsTimedOut(false);
+    if (!actionsPending) return;
+    const timer = window.setTimeout(() => setActionsTimedOut(true), META_VISUAL_DEADLINE_MS);
+    return () => window.clearTimeout(timer);
+  }, [actionsPending, visualScopeKey]);
   const coverageComplete = accounts.isSuccess
     && scopedAccounts.length > 0
     && scopedAccounts.length === effectiveAccountIds.length
@@ -222,5 +235,5 @@ export function useMetaTrafficMetrics(scope: MetaTrafficScope, enabled = true): 
   }, [computedData, snapshotScopeKey]);
   const metrics = useMemo(() => metaMetricContract(data), [data]);
   const snapshotPreserved = snapshotResolution.preserved;
-  return { data, metrics, isLoading: uiIsLoading && !snapshotPreserved, insightsLoading: (insights.isPending || accounts.isPending) && !snapshotPreserved && !visualTimedOut, actionsLoading: (actions.isPending || syncCoverage.isPending) && !snapshotPreserved, isError: Boolean(insights.isError || actions.isError || accounts.isError || breakdowns.isError || syncCoverage.isError), error: insights.error || actions.error || accounts.error || breakdowns.error || syncCoverage.error, refetch: async () => { await insights.refetch(); await actions.refetch(); await accounts.refetch(); await breakdowns.refetch(); await syncCoverage.refetch(); } };
+  return { data, metrics, isLoading: uiIsLoading && !snapshotPreserved, insightsLoading: (insights.isPending || accounts.isPending) && !snapshotPreserved && !visualTimedOut, actionsLoading: actionsPending && !snapshotPreserved && !actionsTimedOut, isError: Boolean(insights.isError || actions.isError || accounts.isError || breakdowns.isError || syncCoverage.isError), error: insights.error || actions.error || accounts.error || breakdowns.error || syncCoverage.error, refetch: async () => { await insights.refetch(); await actions.refetch(); await accounts.refetch(); await breakdowns.refetch(); await syncCoverage.refetch(); } };
 }

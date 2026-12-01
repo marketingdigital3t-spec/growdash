@@ -17,6 +17,7 @@ import { DestructiveConfirmationDialog } from "@/components/DestructiveConfirmat
 import { useRDAccountConnections } from "@/hooks/useRDAccountConnections";
 import { useAdAccounts } from "@/hooks/useAdAccounts";
 import { getEdgeFunctionErrorMessage } from "@/lib/edgeFunctionError";
+import { syncErrorToast } from "@/lib/syncErrorToast";
 import { filterRDFunnelsBySearch } from "@/lib/rdFunnelSearch";
 
 interface RDPipeline { id: string; name: string }
@@ -182,7 +183,7 @@ function FunnelRow({
         description: `${d.deals ?? 0} negócios verificados · ${d.pages_processed ?? 0} páginas · ${d.created ?? 0} novos · ${d.updated ?? 0} atualizados`,
       });
     },
-    onError: (e: Error) => toast({ title: "Erro ao sincronizar", description: e.message || "A sincronização falhou.", variant: "destructive" }),
+    onError: (e: Error) => toast(syncErrorToast(e, { provider: "RD Station", action: `sincronizar o funil ${funnel.name}` })),
   });
 
   const handleAdAccountChange = (nextValue: string) => {

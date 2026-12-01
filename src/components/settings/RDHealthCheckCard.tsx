@@ -12,6 +12,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { formatDistanceToNow, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { getEdgeFunctionErrorMessage } from "@/lib/edgeFunctionError";
+import { syncErrorToast } from "@/lib/syncErrorToast";
 
 function statusIcon(s: CheckStatus, className = "h-4 w-4") {
   if (s === "ok") return <CheckCircle2 className={`${className} text-emerald-500`} />;
@@ -54,7 +55,7 @@ export function RDHealthCheckCard() {
       qc.invalidateQueries({ queryKey: ["rd_health_check"] });
       qc.invalidateQueries({ queryKey: ["rd_deals"] });
     },
-    onError: (e: Error) => toast.error(e.message || "Erro ao sincronizar"),
+    onError: (e: Error) => toast.error(syncErrorToast(e, { provider: "RD Station", action: "sincronizar o funil RD" }).description),
   });
 
   const summary = useMemo(() => (data ? overallBadge(data.overall) : null), [data]);

@@ -1,7 +1,7 @@
 import type { MetricAvailability } from "./metricAvailability";
 import { isMetricAvailable } from "./metricAvailability";
 
-export type MetricStatusLabel = "carregando" | "sincronizando" | "indisponível" | "disponível";
+export type MetricStatusLabel = "carregando" | "sincronizando" | "sem_dados" | "disponivel";
 
 export interface MetricAvailabilityLabelResult {
   status: MetricStatusLabel;
@@ -12,32 +12,37 @@ export interface MetricAvailabilityLabelResult {
 /**
  * Centraliza a decisão de rótulo para métricas com MetricAvailability.
  *
- * Regras:
- * - loading  → "Carregando…"  (não é indisponível; aguarda dado)
- * - pending  → "Sincronizando…" (refresh em andamento sobre snapshot válido)
- * - indisponível (loading indisponível / unavailable / sem snapshot) → "Indisponível" (+ reason quando houver)
- * - disponível (fresh / stale / partial / empty_confirmed) → disponível, sem rótulo de erro
+ * Regra do produto: nenhum bloco pode ficar "Indisponível" nem em
+ * carregamento eterno. O que o usuário vê é sempre uma destas três coisas:
  *
- * Evita que o mesmo estado seja decidido de formas diferentes em cada componente.
+ * - refresh em andamento sobre um snapshot válido → "Sincronizando…"
+ *   (o snapshot continua visível ao lado, com aviso de desatualização)
+ * - sem snapshot algum → "Não há dados disponíveis ainda"
+ * - snapshot válido (fresh/stale/partial/empty_confirmed) → o número
+ *
+ * A distinção entre "carregando" e "sincronizando" importa: o primeiro é o
+ * primeiro carregamento da tela (ainda não há nada salvo para exibir), o
+ * segundo é a revalidação de um snapshot já existente. Ambos terminam — não
+ * existe estado de loading infinito.
  */
 export function metricAvailabilityLabel(
   availability: MetricAvailability | null | undefined,
   { pending = false, reason }: { pending?: boolean; reason?: string | null } = {}
 ): MetricAvailabilityLabelResult {
   if (availability?.state === "loading") {
-    return { status: "carregando", label: "Carregando…", isAvailable: false };
+    return { status: "carregando", label: "Não há dados disponíveis ainda", isAvailable: false };
   }
   if (pending) {
     return { status: "sincronizando", label: "Sincronizando…", isAvailable: false };
   }
   if (!isMetricAvailable(availability)) {
     return {
-      status: "indisponível",
-      label: availability?.reason || reason || "Indisponível",
+      status: "sem_dados",
+      label: "Não há dados disponíveis ainda",
       isAvailable: false,
     };
   }
-  return { status: "disponível", label: "", isAvailable: true };
+  return { status: "disponivel", label: "", isAvailable: true };
 }
 
 /** Retorna somente o rótulo de texto (útil para interpolação em JSX). */

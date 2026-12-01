@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { edgeFunctionErrorDetails, formatEdgeFunctionError } from "@/lib/edgeFunctionError";
 import { collectSyncWarnings, isTerminalAuxiliarySyncFailure, summarizeMetaSyncBlocks } from "@/lib/syncStatus";
+import { syncErrorToast } from "@/lib/syncErrorToast";
 import { shouldRefreshStoredMetaToken } from "@/lib/syncRequestPlan";
 
 interface SyncParams {
@@ -263,11 +264,11 @@ export function useSyncMeta() {
       });
     },
     onError: (e: Error & { details?: { needsReauth?: boolean } }) => {
-      toast({
-        title: e.details?.needsReauth ? "Reconecte a conta Meta Ads" : "Erro na sincronização",
-        description: e.details?.needsReauth ? `${e.message} Abra Integrações → Tráfego pago e reconecte a conta.` : e.message,
-        variant: "destructive",
-      });
+      toast(syncErrorToast(e, {
+        provider: "Meta",
+        action: "sincronizar",
+        ...(e.details?.needsReauth ? { title: "Reconecte a conta Meta Ads" } : {}),
+      }));
     },
   });
 }

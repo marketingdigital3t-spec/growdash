@@ -24,6 +24,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { formatDistanceToNow, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { getEdgeFunctionErrorMessage } from "@/lib/edgeFunctionError";
+import { syncErrorToast } from "@/lib/syncErrorToast";
 
 function levelDot(l: HealthLevel) {
   if (l === "ok") return <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
@@ -75,7 +76,7 @@ export function RDObservabilityCard() {
       qc.invalidateQueries({ queryKey: ["rd_observability"] });
       qc.invalidateQueries({ queryKey: ["rd_health_check"] });
     },
-    onError: (e: Error) => toast.error(e.message || "Erro ao sincronizar"),
+    onError: (e: Error) => toast.error(syncErrorToast(e, { provider: "RD Station", action: "sincronizar o funil RD" }).description),
   });
 
   const overall: HealthLevel = useMemo(() => {
