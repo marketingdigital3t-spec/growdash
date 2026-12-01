@@ -12,16 +12,26 @@ export interface PersistedSnapshot<T> {
   value: T;
 }
 
+const MAX_SNAPSHOT_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 dias
+
+function isValidISO(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const parsed = new Date(value);
+  return !isNaN(parsed.getTime());
+}
+
 /**
  * A persisted snapshot is display-only data. It is safe to hydrate only when
  * the authenticated identity and the complete analytics scope match exactly;
  * malformed records must never become a fabricated zero-valued metric.
  */
 export function resolvePersistedSnapshot<T>(
-  snapshot: Partial<PersistedSnapshot<T>> | null | undefined,
+  snapshot: PersistedSnapshot<T> | null | undefined,
   scopeKey: string,
 ): T | undefined {
   if (!snapshot || snapshot.scopeKey !== scopeKey || !snapshot.savedAt || snapshot.value == null) return undefined;
+  if (!isValidISO(snapshot.savedAt)) return undefined;
+  if (Date.now() - new Date(snapshot.savedAt).getTime() > MAX_SNAPSHOT_AGE_MS) return undefined;
   return snapshot.value;
 }
 

@@ -59,7 +59,7 @@ function forbiddenDataValue(source: string): string[] {
 function stripComments(source: string): string {
   return source
     .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+    .replace(/^\s*(\/\/|\*|\/\*)/gm, "");
 }
 
 describe("nenhum bloco pode exibir 'Indisponível'", () => {
