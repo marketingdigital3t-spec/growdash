@@ -25,9 +25,11 @@ export interface LeadsPerSaleInput {
 }
 
 export interface LeadsPerSaleResult {
-  /** Total de leads somando as fontes disponiveis. */
+  /** Total de leads somando as fontes disponiveis, para exibicao. */
   totalLeads: number;
-  /** Quantos leads por venda. `null` quando nao há venda para fazer a razão. */
+  /** Total de leads do RD Station, mantido separado para exibicao. */
+  rdLeads: number;
+  /** Quantos leads da Meta por venda. `null` quando o snapshot Meta ou vendas nao existem. */
   leadsPerSale: number | null;
   /** Frase pronta para leitura: "1 venda a cada 14 leads". */
   label: string;
@@ -60,16 +62,19 @@ export function computeLeadsPerSale(input: LeadsPerSaleInput): LeadsPerSaleResul
   const sales = isFiniteNumber(input.sales) ? Math.max(0, input.sales) : 0;
   const metaLeadsAvailable = input.metaLeadsAvailable === true;
 
-  // A Meta e o RD podem apontar o mesmo lead. O total combinado e a leitura
-  // que o usuario pediu ("junta o leads meta e leads RD no mesmo bloco"),
-  // e a composicao fica visivel para ele poder conferir a sobreposicao.
+  // Mantenha o detalhamento das fontes visivel, mas calcule a razao apenas
+  // com leads da Meta: os dados RD sao preenchidos manualmente e nao substituem
+  // o volume de leads de anuncio quando o snapshot Meta esta ausente.
   const totalLeads = rdLeads + (metaLeadsAvailable ? metaLeads : 0);
+  const leadsPerSale = metaLeadsAvailable && sales > 0
+    ? metaLeads / sales
+    : null;
 
-  const leadsPerSale = sales > 0 && totalLeads > 0 ? totalLeads / sales : null;
-
-  const label = leadsPerSale === null
-    ? "—"
-    : `1 venda a cada ${leadsPerSale >= 10 ? Math.round(leadsPerSale) : leadsPerSale.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} leads`;
+  const label = !metaLeadsAvailable
+    ? "Nao ha dados disponiveis ainda: leads da Meta nao disponiveis"
+    : leadsPerSale === null
+      ? "—"
+      : `1 venda a cada ${leadsPerSale.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} leads`;
 
   const totalDeals = isFiniteNumber(input.totalDeals) ? Math.max(0, input.totalDeals) : 0;
   const dealsWithMetaAttribution = isFiniteNumber(input.dealsWithMetaAttribution)
@@ -82,7 +87,7 @@ export function computeLeadsPerSale(input: LeadsPerSaleInput): LeadsPerSaleResul
     caveats.push("Sem vendas realizadas no período: a razão de leads por venda ainda não existe.");
   }
   if (!metaLeadsAvailable) {
-    caveats.push("Sem snapshot de leads da Meta para este recorte: o total considera apenas o RD Station.");
+    caveats.push("Sem snapshot de leads da Meta para este recorte: nao ha dados disponiveis para calcular leads por venda.");
   }
   if (attributionCoverage !== null && attributionCoverage < 0.5) {
     caveats.push(
@@ -92,6 +97,7 @@ export function computeLeadsPerSale(input: LeadsPerSaleInput): LeadsPerSaleResul
 
   return {
     totalLeads,
+    rdLeads,
     leadsPerSale,
     label,
     sales,

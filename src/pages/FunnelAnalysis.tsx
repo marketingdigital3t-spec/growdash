@@ -19,7 +19,7 @@ import { FunnelSourceTable } from "@/components/funnel-analysis/FunnelSourceTabl
 import { FunnelLostReasons } from "@/components/funnel-analysis/FunnelLostReasons";
 import { FunnelStateMap } from "@/components/funnel-analysis/FunnelStateMap";
 import { FunnelConversionHeatmap } from "@/components/funnel-analysis/FunnelConversionHeatmap";
-import { FunnelSalesAttribution } from "@/components/funnel-analysis/FunnelSalesAttribution";
+import { FunnelMediaSalesTable } from "@/components/funnel-analysis/FunnelMediaSalesTable";
 import { RefreshCw, Filter, CheckCircle2, AlertTriangle, XCircle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useRDHealthCheck } from "@/hooks/useRDHealthCheck";
@@ -47,7 +47,6 @@ import { CampaignResultsTable } from "@/components/dashboard/CampaignResultsTabl
 import { CampaignMultiSelect } from "@/components/dashboard/CampaignMultiSelect";
 import { AskAICard } from "@/components/dashboard/AskAICard";
 import { FunnelAudienceProfile } from "@/components/funnel-analysis/FunnelAudienceProfile";
-import { FunnelOpportunityProfile } from "@/components/funnel-analysis/FunnelOpportunityProfile";
 import { analyticsScopeFingerprint, type AnalyticsScope } from "@/lib/analyticsScope";
 import { filterRDPeriodDeals, mergeRDPeriodDeals } from "@/lib/rdPeriodScope";
 import { buildFunnelCampaignOptions, splitFunnelCampaignSelection } from "@/lib/funnelCampaignOptions";
@@ -954,7 +953,7 @@ export default function FunnelAnalysis() {
           </MotionItem>
 
           <MotionItem>
-            <div className="gd-aligned-grid grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <div className="gd-aligned-grid grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
               <HelpBlock help={blockHelp.bottlenecks}><FunnelBottlenecks a={periodAnalytics} /></HelpBlock>
               <HelpBlock help={blockHelp.conversion}><FunnelStageConversion a={periodAnalytics} /></HelpBlock>
             </div>
@@ -984,10 +983,6 @@ export default function FunnelAnalysis() {
               <HelpBlock help={["Mapa de calor de conversão", "Cruza o dia da semana e a faixa de horário do fechamento para revelar o melhor momento de conversão."]} className="h-auto min-w-0"><FunnelConversionHeatmap closedDeals={operationalPeriodClosedDeals as unknown as typeof operationalPeriodDeals} /></HelpBlock>
               <HelpBlock help={blockHelp.attribution} className="h-auto min-w-0"><FunnelSalesAttribution sales={periodFunnelSales} deals={operationalPeriodFunnelDeals} insights={[...scopedInsights, ...hierarchyRows]} /></HelpBlock>
             </div>
-          </MotionItem>
-
-          <MotionItem>
-            <FunnelOpportunityProfile deals={operationalPeriodFunnelDeals.length ? operationalPeriodFunnelDeals : operationalDeals} accountIds={allAccountsSelected ? Array.from(integratedAccountIds) : selectedAccountIds} insights={[...scopedInsights, ...hierarchyRows]} campaignIds={audienceCampaignIds} startDate={startDate} endDate={endDate} attributionWindowByCampaign={breakdownAttributionByCampaign} />
           </MotionItem>
 
           <MotionItem>

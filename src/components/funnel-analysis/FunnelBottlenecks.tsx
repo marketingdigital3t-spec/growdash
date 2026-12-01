@@ -7,11 +7,11 @@ export function FunnelBottlenecks({ a }: { a: FunnelAnalytics }) {
   const worstStage = [...a.stages].filter((s) => !s.is_lost && !s.is_won).sort((x, y) => y.avgDaysInStage - x.avgDaysInStage)[0];
 
   return (
-    <Card className="gd-analysis-card bg-card/60 border-border/40">
+    <Card className="gd-analysis-card bg-card/60 border-border/40 h-full flex flex-col">
       <CardHeader>
         <CardTitle className="text-base">1. Gargalos do funil</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-3 flex-1">
         {b ? (
           <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 flex items-start gap-3">
             <TrendingDown className="h-5 w-5 text-red-400 mt-0.5 shrink-0" />

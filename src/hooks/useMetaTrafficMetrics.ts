@@ -4,14 +4,15 @@ import { supabase } from "@/integrations/supabase/client";
 import { useActionTotalsByAds } from "@/hooks/useActionTotalsByAds";
 import { useAdAccounts } from "@/hooks/useAdAccounts";
 import { useInsights } from "@/hooks/useInsights";
+import { useAuth } from "@/contexts/AuthContext";
 import { aggregateMetaTrafficMetrics, buildCanonicalInsightLeadFallback, type MetaTrafficMetrics, type MetaTrafficScope } from "@/lib/metaTraffic";
 import { useMetaBreakdowns } from "@/hooks/useMetaBreakdowns";
 import { parseBusinessDate } from "@/lib/businessDate";
 import { metaMetricContract, type MetaMetricContract } from "@/lib/analyticsContract";
 import { buildAttributionWindowsByAccount } from "@/lib/metaAttributionScope";
 import { findMetaSyncCoverage, findMetaSyncIssue, type MetaSyncCoverageRow } from "@/lib/metaSyncCoverage";
-import { resolveMetaSnapshotDuringRefresh, resolvePersistedSnapshot, type PersistedSnapshot } from "@/lib/metaSnapshot";
-import { readLocalCache, writeLocalCache } from "@/lib/localCache";
+import { resolveMetaSnapshotDuringRefresh } from "@/lib/metaSnapshot";
+import { buildMetaTrafficSnapshotCacheKey, buildMetaTrafficSnapshotScopeKey, readMetaTrafficSnapshot, writeMetaTrafficSnapshot } from "@/lib/metaTrafficSnapshot";
 import { resolveMetaLoadingState } from "@/lib/metaLoading";
 import { withRequestTimeout } from "@/lib/resilience";
 
@@ -22,6 +23,7 @@ import { withRequestTimeout } from "@/lib/resilience";
 const META_VISUAL_DEADLINE_MS = 4_500;
 
 export function useMetaTrafficMetrics(scope: MetaTrafficScope, enabled = true): { data: MetaTrafficMetrics; metrics: MetaMetricContract; isLoading: boolean; insightsLoading: boolean; actionsLoading: boolean; isError: boolean; error: unknown; refetch: () => Promise<void> } {
+  const { user } = useAuth();
   const accounts = useAdAccounts();
   const accountIds = scope.adAccountIds.filter(Boolean);
   const scopedAccounts = (accounts.data || []).filter((account) => accountIds.length === 0 || accountIds.includes(account.id));
@@ -207,28 +209,32 @@ export function useMetaTrafficMetrics(scope: MetaTrafficScope, enabled = true): 
     }, syncedAt, errors, Date.now(), { attributionWindow, timezone: scope.timezone || scopedAccounts[0]?.timezone_name || null, scopeConfirmed: effectiveInsightScopeConfirmed, coverageReason });
     return uiIsLoading ? { ...base, status: "syncing" as const } : base;
   }, [actionCoverageReason, actions.error, attributionWindow, breakdowns.data, canonicalLeadScopeAvailable, coverageComplete, coverageReason, effectiveActions, effectiveInsightScopeConfirmed, errors, persistedCanonicalScope, rows, scope.timezone, scopedAccounts, syncedAt, uiIsLoading]);
-  const snapshotScopeKey = useMemo(() => JSON.stringify({
-    accounts: effectiveAccountIds.slice().sort(),
-    campaigns: (scope.campaignIds || []).slice().sort(),
+  const snapshotScope = useMemo(() => ({
+    userId: user?.id,
+    accountIds: effectiveAccountIds,
+    campaignIds: scope.campaignIds,
     startDate: scope.startDate,
     endDate: scope.endDate,
     attributionWindow,
-    timezone: scope.timezone || null,
-  }), [attributionWindow, effectiveAccountIds, scope.campaignIds, scope.endDate, scope.startDate, scope.timezone]);
+    attributionWindowsByAccount,
+    timezone: scope.timezone || scopedAccounts[0]?.timezone_name || null,
+  }), [attributionWindow, attributionWindowsByAccount, effectiveAccountIds, scope.campaignIds, scope.endDate, scope.startDate, scope.timezone, scopedAccounts, user?.id]);
+  const snapshotScopeKey = useMemo(
+    () => buildMetaTrafficSnapshotScopeKey(snapshotScope),
+    [snapshotScope],
+  );
   const lastConfirmedSnapshot = useRef<{ scopeKey: string; data: MetaTrafficMetrics } | null>(null);
-  // O snapshot Meta é persistido em disco pelo mesmo motivo do Insights e
-  // das vendas: sem isso, um reload ou uma falha de API deixa o bloco sem
-  // nenhum valor para exibir. O cache é somente display — Supabase e RLS
-  // continuam sendo a autoridade, e o escopo precisa bater exatamente.
+  // O snapshot Meta é display-only. O escopo contém identidade, todas as
+  // contas/campanhas, período civil, timezone e janelas por conta; Supabase
+  // e RLS continuam sendo a autoridade dos dados.
   const snapshotCacheKey = useMemo(
-    () => `growdash:meta-traffic-snapshot:${snapshotScopeKey}`,
-    [snapshotScopeKey],
+    () => buildMetaTrafficSnapshotCacheKey(snapshotScope),
+    [snapshotScope],
   );
   const persistedSnapshot = useMemo(
-    () => resolvePersistedSnapshot(
-      readLocalCache<PersistedSnapshot<MetaTrafficMetrics>>(snapshotCacheKey),
-      snapshotScopeKey,
-    ),
+    () => typeof window === "undefined"
+      ? undefined
+      : readMetaTrafficSnapshot<MetaTrafficMetrics>(window.localStorage, snapshotCacheKey, snapshotScopeKey),
     [snapshotCacheKey, snapshotScopeKey],
   );
   const previousSnapshot = lastConfirmedSnapshot.current;
@@ -252,11 +258,9 @@ export function useMetaTrafficMetrics(scope: MetaTrafficScope, enabled = true): 
       lastConfirmedSnapshot.current = { scopeKey: snapshotScopeKey, data: computedData };
       // Persiste somente o snapshot confirmado e utilizável: um retorno
       // vazio do provedor não pode apagar o último valor válido.
-      writeLocalCache(snapshotCacheKey, {
-        scopeKey: snapshotScopeKey,
-        savedAt: new Date().toISOString(),
-        value: computedData,
-      });
+      if (typeof window !== "undefined") {
+        writeMetaTrafficSnapshot(window.localStorage, snapshotCacheKey, snapshotScopeKey, computedData, true);
+      }
     } else if (lastConfirmedSnapshot.current?.scopeKey !== snapshotScopeKey) {
       lastConfirmedSnapshot.current = null;
     }

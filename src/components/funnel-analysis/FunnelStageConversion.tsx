@@ -17,7 +17,7 @@ export function FunnelStageConversion({ a }: Props) {
   }));
 
   return (
-    <Card className="gd-analysis-card bg-card/60 border-border/40">
+    <Card className="gd-analysis-card bg-card/60 border-border/40 h-full flex flex-col">
       <CardHeader className="pb-2">
         <CardTitle className="text-base">2. Taxa de avanço entre etapas</CardTitle>
         <p className="text-xs text-muted-foreground">
@@ -28,7 +28,7 @@ export function FunnelStageConversion({ a }: Props) {
               : "Sem histórico ou sequência suficiente para calcular o avanço entre etapas."}
         </p>
       </CardHeader>
-      <CardContent className="pt-2">
+      <CardContent className="pt-2 flex-1">
         {data.length === 0 ? (
           <div className="text-sm text-muted-foreground py-8 text-center">Sem histórico de movimentações para calcular avanço entre etapas.</div>
         ) : (

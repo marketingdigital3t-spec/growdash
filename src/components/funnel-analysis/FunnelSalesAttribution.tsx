@@ -7,6 +7,8 @@ import { attributeSalesToAds } from "@/lib/salesAttribution";
 import { attributeRDOpportunity, attributeRDOpportunities } from "@/lib/opportunityAttribution";
 import type { RDDeal } from "@/hooks/useRDDeals";
 import { isWonRDStageName } from "@/lib/rdDealStatus";
+import { attributionDecisionLabel, resolveUtmAttribution } from "@/lib/utmSalesAttribution";
+import { FunnelMediaSalesTable } from "@/components/funnel-analysis/FunnelMediaSalesTable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const money = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -98,20 +100,38 @@ export function FunnelSalesAttribution({ sales, insights = [], deals = [] }: { s
   const insightByAd = new Map(insights.map((row) => [row.ad_id, row]));
   const insightByCampaign = new Map<string, InsightRow>();
   for (const row of insights) if (row.campaign_id && !insightByCampaign.has(row.campaign_id)) insightByCampaign.set(row.campaign_id, row);
-  const rowsMap = new Map<string, { campaign: string; adset: string; creative: string; sales: number; revenue: number; payments: Set<string>; tracked: boolean }>();
+  const metaHierarchy = insights.map((row) => ({ ad_id: row.ad_id, adset_id: row.adset_id, campaign_id: row.campaign_id, ad_name: row.ad_name, adset_name: row.adset_name, campaign_name: row.campaign_name }));
+  const rowsMap = new Map<string, { campaign: string; adset: string; creative: string; leads: number; sales: number; revenue: number; payments: Set<string>; tracked: boolean; reason: string; decision: string; utmCampaign: string | null; utmTerm: string | null; utmMedium: string | null; rdDeals: Map<string, RDDeal> }>();
   for (const item of attribution.perSale) {
     if (item.sale.status !== "confirmed") continue;
-    const ad = item.ad_id ? insightByAd.get(item.ad_id) : undefined;
-    const campaignRow = item.campaign_id ? insightByCampaign.get(item.campaign_id) : undefined;
-    const campaign = ad?.campaign_name?.trim() || campaignRow?.campaign_name?.trim() || item.sale.utm_campaign?.trim() || item.sale.rd_campaign_name?.trim() || "Não atribuída";
-    const adset = ad?.adset_name?.trim() || item.adset_id?.trim() || "Conjunto não identificado";
-    const creative = ad?.ad_name?.trim() || item.sale.utm_content?.trim() || item.sale.ad_id?.trim() || "Criativo não identificado";
-    const key = `${campaign}\u0000${adset}\u0000${creative}`;
-    const row = rowsMap.get(key) ?? { campaign, adset, creative, sales: 0, revenue: 0, payments: new Set<string>(), tracked: item.level !== "unmatched" };
+    const resolvedUtm = resolveUtmAttribution({ ...item.sale, meta_ad_id: item.sale.ad_id, meta_adset_id: item.sale.adset_id, meta_campaign_id: item.sale.matched_campaign_id }, metaHierarchy);
+    const key = `${resolvedUtm.utmCampaign ?? ""}\u0000${resolvedUtm.utmTerm ?? ""}\u0000${resolvedUtm.utmMedium ?? ""}`;
+    const leadRows = insights.filter((insight) => {
+      if (item.sale.ad_id && insight.ad_id === item.sale.ad_id) return true;
+      return insight.campaign_id === item.sale.matched_campaign_id;
+    });
+    const row = rowsMap.get(key) ?? {
+      campaign: resolvedUtm.campaign,
+      adset: resolvedUtm.adset,
+      creative: resolvedUtm.creative,
+      leads: leadRows.reduce((total, insight) => total + Math.max(0, Number(insight.leads || 0)), 0),
+      sales: 0,
+      revenue: 0,
+      payments: new Set<string>(),
+      tracked: resolvedUtm.level !== "none",
+      reason: resolvedUtm.detail,
+      decision: attributionDecisionLabel(resolvedUtm.reason),
+      utmCampaign: resolvedUtm.utmCampaign,
+      utmTerm: resolvedUtm.utmTerm,
+      utmMedium: resolvedUtm.utmMedium,
+      rdDeals: new Map<string, RDDeal>(),
+    };
     row.sales += Math.max(1, Number(item.sale.quantity ?? 1));
     row.revenue += Number(item.sale.net_revenue ?? 0);
     row.payments.add(item.sale.payment_method || "outros");
-    row.tracked = row.tracked || item.level !== "unmatched";
+    row.tracked = row.tracked || resolvedUtm.level !== "none";
+    const deal = item.sale.rd_deal_id ? dealById.get(item.sale.rd_deal_id) : undefined;
+    if (deal) row.rdDeals.set(deal.rd_deal_id, deal);
     rowsMap.set(key, row);
   }
   const rows = Array.from(rowsMap.values()).map((row) => ({ ...row, payments: Array.from(row.payments) })).sort((a, b) => b.revenue - a.revenue || b.sales - a.sales);
@@ -119,6 +139,9 @@ export function FunnelSalesAttribution({ sales, insights = [], deals = [] }: { s
   const attributedSales = attributed.reduce((total, row) => total + row.sales, 0);
   const totalSales = rows.reduce((total, row) => total + row.sales, 0);
   const trackingScore = totalSales > 0 ? (attributedSales / totalSales) * 100 : 0;
+  const investment = insights.reduce((total, row) => total + Number(row.spend || 0), 0);
+  const leads = insights.reduce((total, row) => total + Number(row.leads || 0), 0);
+  const totalRevenue = rows.reduce((total, row) => total + row.revenue, 0);
   const opportunityRows = attributeRDOpportunities(deals, insights);
   const salesByDeal = new Map([...enrichedSales, ...rdWonRows].filter((sale) => sale.status === "confirmed" && sale.rd_deal_id).map((sale) => [sale.rd_deal_id!, sale]));
   const opportunityMap = new Map<string, { campaign: string; adset: string; creative: string; opportunities: number; leads: number; sales: number; revenue: number; pipeline: number; statuses: Set<string> }>();
@@ -143,31 +166,43 @@ export function FunnelSalesAttribution({ sales, insights = [], deals = [] }: { s
 
   return (
     <Card className="gd-analysis-card min-w-0 bg-card/60 border-border/40">
-      <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+      <CardHeader className="flex flex-col items-stretch gap-3 space-y-0">
         <div>
           <CardTitle className="flex items-center gap-2 text-base"><Target className="h-4 w-4 text-primary" />10. Vendas e oportunidades por campanha</CardTitle>
           <p className="mt-1 text-xs text-muted-foreground">Cruza vendas confirmadas e negócios atualmente na etapa Oportunidade do RD com a hierarquia real da Meta.</p>
         </div>
         <Badge variant="outline" className="shrink-0 tabular-nums">Rastreamento {trackingScore.toFixed(0)}% · {attributedSales.toLocaleString("pt-BR")}/{totalSales.toLocaleString("pt-BR")}</Badge>
+        <div className="grid w-full grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+          <div className="rounded-lg bg-muted/40 p-2"><span className="block text-muted-foreground">Investimento</span><b>{money(investment)}</b></div>
+          <div className="rounded-lg bg-muted/40 p-2"><span className="block text-muted-foreground">Leads</span><b>{leads.toLocaleString("pt-BR")}</b></div>
+          <div className="rounded-lg bg-muted/40 p-2"><span className="block text-muted-foreground">Vendas</span><b>{totalSales.toLocaleString("pt-BR")}</b></div>
+          <div className="rounded-lg bg-muted/40 p-2"><span className="block text-muted-foreground">Receita</span><b>{money(totalRevenue)}</b></div>
+        </div>
       </CardHeader>
       <CardContent className="min-w-0">
         {topOpportunity && <div className="mb-4 rounded-xl border border-emerald-500/25 bg-emerald-500/[.06] p-3 text-xs"><b className="text-emerald-400">Maior oportunidade de venda</b><p className="mt-1 font-semibold">{topOpportunity.campaign} · {topOpportunity.adset} · {topOpportunity.creative}</p><p className="mt-1 text-muted-foreground">{topOpportunity.opportunities} oportunidade(s) · {topOpportunity.sales} venda(s) · {topOpportunity.rate.toFixed(1)}% de avanço · {money(topOpportunity.pipeline)} em negociação</p></div>}
         <Tabs defaultValue="sales">
           <TabsList><TabsTrigger value="sales">Vendas confirmadas</TabsTrigger><TabsTrigger value="opportunities">Oportunidades RD ({opportunityRows.length})</TabsTrigger></TabsList>
           <TabsContent value="sales" className="mt-4">
-        {rows.length === 0 ? (
+        {rows.length === 0 && deals.length === 0 ? (
           <div className="flex min-h-40 items-center justify-center text-center text-sm text-muted-foreground">Nenhuma venda confirmada no período selecionado.</div>
         ) : (
+          <FunnelMediaSalesTable sales={enrichedSales} deals={deals} insights={insights} />
+        )}
+        {/* Legacy table retained in source only while the unified table is validated. */}
+        {false && (
           <div className="overflow-x-auto rounded-xl border border-border/50">
             <table className="w-full min-w-[880px] text-left text-xs">
               <thead className="bg-muted/35 text-[10px] uppercase tracking-wide text-muted-foreground">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Campanha</th>
                   <th className="px-4 py-3 font-semibold">Conjunto</th>
-                  <th className="px-4 py-3 font-semibold">Criativo</th>
+                  <th className="px-4 py-3 font-semibold">Anúncio</th>
+                  <th className="px-4 py-3 text-right font-semibold">Leads</th>
                   <th className="px-4 py-3 text-right font-semibold">Vendas</th>
-                  <th className="px-4 py-3 text-right font-semibold">Receita líquida</th>
+                  <th className="px-4 py-3 text-right font-semibold">Receita</th>
                   <th className="px-4 py-3 text-right font-semibold">Ticket</th>
+                  <th className="px-4 py-3 text-right font-semibold">% rastreada</th>
                   <th className="px-4 py-3 font-semibold">Decisão</th>
                   <th className="px-4 py-3 font-semibold">Pagamento</th>
                 </tr>
@@ -177,21 +212,39 @@ export function FunnelSalesAttribution({ sales, insights = [], deals = [] }: { s
                   const untracked = !row.tracked || row.campaign === "Não atribuída" || row.adset === "Conjunto não identificado" || row.creative === "Criativo não identificado";
                   // Sem campanha e criativo identificados não existe base
                   // confiável para realocar orçamento, mesmo com muitas vendas.
-                  const decision = untracked ? "Corrigir rastreamento" : row.sales >= 2 ? "Candidato a escala" : "Validar com mais dados";
+                  const decision = untracked ? row.reason : row.sales >= 2 ? "Candidato a escala" : "Validar com mais dados";
                   return <tr key={`${row.campaign}-${row.creative}`} className="transition-colors hover:bg-muted/25">
-                    <td className="max-w-[250px] truncate px-4 py-3 font-medium" title={row.campaign}>{row.campaign}</td>
-                    <td className="max-w-[220px] truncate px-4 py-3 text-muted-foreground" title={row.adset}>{row.adset}</td>
-                    <td className="max-w-[250px] truncate px-4 py-3 text-muted-foreground" title={row.creative}>{row.creative}</td>
+                    <td className="max-w-[250px] truncate px-4 py-3 font-medium" title={row.utmCampaign ?? "Não há dados disponíveis ainda"}>{row.campaign}</td>
+                    <td className="max-w-[220px] truncate px-4 py-3 text-muted-foreground" title={row.utmTerm ?? "Não há dados disponíveis ainda"}>{row.adset}</td>
+                    <td className="max-w-[250px] truncate px-4 py-3 text-muted-foreground" title={row.utmMedium ?? "Não há dados disponíveis ainda"}>{row.creative}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{row.leads.toLocaleString("pt-BR")}</td>
                     <td className="px-4 py-3 text-right font-semibold tabular-nums">{row.sales.toLocaleString("pt-BR")}</td>
                     <td className="px-4 py-3 text-right font-semibold tabular-nums">{money(row.revenue)}</td>
                     <td className="px-4 py-3 text-right tabular-nums">{money(row.sales > 0 ? row.revenue / row.sales : 0)}</td>
-                    <td className="px-4 py-3"><span className={untracked ? "inline-flex items-center gap-1 text-amber-500" : row.sales >= 2 ? "inline-flex items-center gap-1 text-emerald-400" : "inline-flex items-center gap-1 text-muted-foreground"}>{untracked && <TriangleAlert className="h-3.5 w-3.5" title="UTM incompleta" />}{!untracked && <TrendingUp className="h-3.5 w-3.5" />}{decision}</span></td>
+                    <td className="px-4 py-3 text-right tabular-nums">{row.leads > 0 ? `${((row.sales / row.leads) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%` : "Não há dados disponíveis ainda"}</td>
+                    <td className="px-4 py-3"><span className={untracked ? "inline-flex items-center gap-1 text-amber-500" : row.sales >= 2 ? "inline-flex items-center gap-1 text-emerald-400" : "inline-flex items-center gap-1 text-muted-foreground"}>{untracked && <TriangleAlert className="h-3.5 w-3.5" title="UTM incompleta" />}{!untracked && <TrendingUp className="h-3.5 w-3.5" />}{row.decision || decision}</span></td>
                     <td className="px-4 py-3"><div className="flex flex-wrap gap-1">{row.payments.map((method) => <span key={method} className="rounded-full bg-muted/65 px-2 py-0.5 text-[10px]">{method}</span>)}</div></td>
+                    <td className="px-4 py-3">
+                      <details>
+                        <summary className="cursor-pointer text-primary">Dados do lead ({row.rdDeals.size})</summary>
+                        <div className="mt-2 min-w-[280px] space-y-2">
+                          {Array.from(row.rdDeals.values()).map((deal) => (
+                            <div key={deal.rd_deal_id} className="rounded-md border border-border/50 p-2">
+                              <p className="font-medium">{deal.contact_name || "Nome não informado"}</p>
+                              <p className="text-muted-foreground">Telefone: {deal.contact_phone || "Não informado"}</p>
+                              <p className="text-muted-foreground">E-mail: {deal.contact_email || "Não informado"}</p>
+                              <p>Valor RD: {money(Number(deal.amount_total))}</p>
+                              <p>Fechamento RD: {deal.closed_at ? new Date(deal.closed_at).toLocaleString("pt-BR") : "Não informado"}</p>
+                            </div>
+                          ))}
+                          {row.rdDeals.size === 0 && <p className="text-muted-foreground">Não há dados disponíveis ainda</p>}
+                        </div>
+                      </details>
+                    </td>
                   </tr>;
                 })}
               </tbody>
             </table>
-          </div>
         )}
           </TabsContent>
           <TabsContent value="opportunities" className="mt-4">
