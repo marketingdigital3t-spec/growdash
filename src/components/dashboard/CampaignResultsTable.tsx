@@ -563,6 +563,7 @@ export function CampaignResultsTable() {
         deals={openCampaignLeads?.deals ?? []}
       />
       </div>
+      </div>
       </>
   );
 }

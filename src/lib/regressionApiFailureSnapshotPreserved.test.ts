@@ -65,7 +65,9 @@ describe("regressao: falha de API preserva o ultimo snapshot e nunca fabrica zer
   it("exibe o ultimo snapshot persistido quando a API falha e nunca retorna zero fabricado", () => {
     const snapshot: PersistedSnapshot<{ leads: number; spend: number }> = {
       scopeKey: "user-1|account-1|2026-10-25",
-      savedAt: "2026-10-25T10:00:00.000Z",
+      // Relativo ao momento do teste: um timestamp fixo no passado seria
+      // corretamente rejeitado pela regra de expiracao do snapshot.
+      savedAt: new Date().toISOString(),
       value: { leads: 46, spend: 1521.45 },
     };
     writeLocalCache("growdash:insights-snapshot:user-1:scope", snapshot);

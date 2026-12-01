@@ -3,14 +3,23 @@ import { resolveMetaSnapshotDuringRefresh, resolvePersistedSnapshot } from "./me
 
 describe("resolveMetaSnapshotDuringRefresh", () => {
   it("aceita um snapshot persistido somente quando o escopo é idêntico", () => {
-    const snapshot = { scopeKey: "user-1|account-1|2026-10-25", savedAt: "2026-10-25T10:00:00.000Z", value: { spend: 1521.45 } };
+    // O savedAt é relativo ao momento do teste: um timestamp fixo no passado
+    // seria corretamente rejeitado pela regra de expiração.
+    const snapshot = { scopeKey: "user-1|account-1|2026-10-25", savedAt: new Date().toISOString(), value: { spend: 1521.45 } };
     expect(resolvePersistedSnapshot(snapshot, snapshot.scopeKey)).toEqual(snapshot.value);
     expect(resolvePersistedSnapshot(snapshot, "user-1|account-2|2026-10-25")).toBeUndefined();
   });
 
   it("ignora registros persistidos incompletos para não fabricar uma métrica", () => {
     expect(resolvePersistedSnapshot({ scopeKey: "scope", savedAt: "", value: null }, "scope")).toBeUndefined();
-    expect(resolvePersistedSnapshot({ scopeKey: "scope", savedAt: "2026-10-25T10:00:00.000Z" }, "scope")).toBeUndefined();
+    expect(resolvePersistedSnapshot({ scopeKey: "scope", savedAt: new Date().toISOString() }, "scope")).toBeUndefined();
+  });
+
+  it("rejeita snapshot expirado e savedAt inválido", () => {
+    const expired = { scopeKey: "scope", savedAt: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString(), value: { spend: 1 } };
+    expect(resolvePersistedSnapshot(expired, "scope")).toBeUndefined();
+    const invalid = { scopeKey: "scope", savedAt: "não-é-data", value: { spend: 1 } };
+    expect(resolvePersistedSnapshot(invalid, "scope")).toBeUndefined();
   });
 
   it("preserva o snapshot anterior durante um refetch no mesmo escopo", () => {
