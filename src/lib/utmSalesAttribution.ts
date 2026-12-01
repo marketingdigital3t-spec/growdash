@@ -133,7 +133,10 @@ export function matchMetaHierarchy(
         (!input.utm_term || labelsMatch(input.utm_term, row.adset_name))
         && (!input.utm_medium || labelsMatch(input.utm_medium, row.ad_name)),
       );
-      return byCampaignLabels ?? campaignRows[0];
+      return byCampaignLabels ?? {
+        campaign_id: input.meta_campaign_id,
+        campaign_name: campaignRows[0].campaign_name,
+      };
     }
   }
   if (input.meta_adset_id) {
@@ -201,10 +204,10 @@ export function resolveUtmAttribution(
       utmTerm,
       utmMedium,
       level: "rd",
-      reason: match ? "utm_da_meta" : "utm_do_rd",
+      reason: match ? "utm_da_meta" : "utm_sem_correspondencia",
       detail: match
         ? "Atribuída pelo UTM do RD, enriquecida com o nome da Meta."
-        : "Atribuída pelo UTM preenchido no RD; sem correspondência na Meta.",
+        : "UTM preenchido no RD, mas sem correspondência na Meta.",
     };
   }
 

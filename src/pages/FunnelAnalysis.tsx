@@ -19,7 +19,7 @@ import { FunnelSourceTable } from "@/components/funnel-analysis/FunnelSourceTabl
 import { FunnelLostReasons } from "@/components/funnel-analysis/FunnelLostReasons";
 import { FunnelStateMap } from "@/components/funnel-analysis/FunnelStateMap";
 import { FunnelConversionHeatmap } from "@/components/funnel-analysis/FunnelConversionHeatmap";
-import { FunnelMediaSalesTable } from "@/components/funnel-analysis/FunnelMediaSalesTable";
+import { FunnelSalesAttribution } from "@/components/funnel-analysis/FunnelSalesAttribution";
 import { RefreshCw, Filter, CheckCircle2, AlertTriangle, XCircle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useRDHealthCheck } from "@/hooks/useRDHealthCheck";

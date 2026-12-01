@@ -36,6 +36,6 @@ describe("contrato da tabela unificada de mídia e vendas", () => {
     expect(resolved.utmCampaign).toBe("[GTM] 25/11 | LEAD | C");
     expect(resolved.utmTerm).toBe("Conjunto prospecting");
     expect(resolved.utmMedium).toBe("Vídeo depoimento");
-    expect(attributionDecisionLabel(resolved.reason)).toBe("Rastreada pelo RD");
+    expect(attributionDecisionLabel(resolved.reason)).toBe("UTM sem correspondência");
   });
 });

@@ -21,7 +21,7 @@ describe("FunnelSalesAttribution reason and summary contract", () => {
 
     expect(resolveUtmAttribution({}).detail).toBe("Sem UTM preenchido no RD para esta venda.");
     expect(resolveUtmAttribution({ utm_campaign: "Campanha livre" }).detail).toBe(
-      "Atribuída pelo UTM preenchido no RD; sem correspondência na Meta.",
+      "UTM preenchido no RD, mas sem correspondência na Meta.",
     );
   });
 

@@ -14,7 +14,8 @@ const mediaOverviewSource = readFileSync(
 describe("unificação de mídia e vendas no funil", () => {
   it("usa a tabela unificada sem renderizar o bloco separado de mídia", () => {
     expect(pageSource).not.toContain("FunnelMediaOverview");
-    expect(pageSource).toContain("FunnelMediaSalesTable");
+    expect(pageSource).toContain("<FunnelSalesAttribution");
+    expect(mediaOverviewSource).not.toContain("FunnelMediaSalesTable");
   });
 
   it("preserva o mapa de calor ao separar a tabela unificada", () => {
