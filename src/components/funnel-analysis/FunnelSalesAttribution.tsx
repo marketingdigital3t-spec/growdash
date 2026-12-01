@@ -189,63 +189,6 @@ export function FunnelSalesAttribution({ sales, insights = [], deals = [] }: { s
         ) : (
           <FunnelMediaSalesTable sales={enrichedSales} deals={deals} insights={insights} />
         )}
-        {/* Legacy table retained in source only while the unified table is validated. */}
-        {false && (
-          <div className="overflow-x-auto rounded-xl border border-border/50">
-            <table className="w-full min-w-[880px] text-left text-xs">
-              <thead className="bg-muted/35 text-[10px] uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Campanha</th>
-                  <th className="px-4 py-3 font-semibold">Conjunto</th>
-                  <th className="px-4 py-3 font-semibold">Anúncio</th>
-                  <th className="px-4 py-3 text-right font-semibold">Leads</th>
-                  <th className="px-4 py-3 text-right font-semibold">Vendas</th>
-                  <th className="px-4 py-3 text-right font-semibold">Receita</th>
-                  <th className="px-4 py-3 text-right font-semibold">Ticket</th>
-                  <th className="px-4 py-3 text-right font-semibold">% rastreada</th>
-                  <th className="px-4 py-3 font-semibold">Decisão</th>
-                  <th className="px-4 py-3 font-semibold">Pagamento</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/45">
-                {rows.map((row) => {
-                  const untracked = !row.tracked || row.campaign === "Não atribuída" || row.adset === "Conjunto não identificado" || row.creative === "Criativo não identificado";
-                  // Sem campanha e criativo identificados não existe base
-                  // confiável para realocar orçamento, mesmo com muitas vendas.
-                  const decision = untracked ? row.reason : row.sales >= 2 ? "Candidato a escala" : "Validar com mais dados";
-                  return <tr key={`${row.campaign}-${row.creative}`} className="transition-colors hover:bg-muted/25">
-                    <td className="max-w-[250px] truncate px-4 py-3 font-medium" title={row.utmCampaign ?? "Não há dados disponíveis ainda"}>{row.campaign}</td>
-                    <td className="max-w-[220px] truncate px-4 py-3 text-muted-foreground" title={row.utmTerm ?? "Não há dados disponíveis ainda"}>{row.adset}</td>
-                    <td className="max-w-[250px] truncate px-4 py-3 text-muted-foreground" title={row.utmMedium ?? "Não há dados disponíveis ainda"}>{row.creative}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{row.leads.toLocaleString("pt-BR")}</td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums">{row.sales.toLocaleString("pt-BR")}</td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums">{money(row.revenue)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{money(row.sales > 0 ? row.revenue / row.sales : 0)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{row.leads > 0 ? `${((row.sales / row.leads) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%` : "Não há dados disponíveis ainda"}</td>
-                    <td className="px-4 py-3"><span className={untracked ? "inline-flex items-center gap-1 text-amber-500" : row.sales >= 2 ? "inline-flex items-center gap-1 text-emerald-400" : "inline-flex items-center gap-1 text-muted-foreground"}>{untracked && <TriangleAlert className="h-3.5 w-3.5" title="UTM incompleta" />}{!untracked && <TrendingUp className="h-3.5 w-3.5" />}{row.decision || decision}</span></td>
-                    <td className="px-4 py-3"><div className="flex flex-wrap gap-1">{row.payments.map((method) => <span key={method} className="rounded-full bg-muted/65 px-2 py-0.5 text-[10px]">{method}</span>)}</div></td>
-                    <td className="px-4 py-3">
-                      <details>
-                        <summary className="cursor-pointer text-primary">Dados do lead ({row.rdDeals.size})</summary>
-                        <div className="mt-2 min-w-[280px] space-y-2">
-                          {Array.from(row.rdDeals.values()).map((deal) => (
-                            <div key={deal.rd_deal_id} className="rounded-md border border-border/50 p-2">
-                              <p className="font-medium">{deal.contact_name || "Nome não informado"}</p>
-                              <p className="text-muted-foreground">Telefone: {deal.contact_phone || "Não informado"}</p>
-                              <p className="text-muted-foreground">E-mail: {deal.contact_email || "Não informado"}</p>
-                              <p>Valor RD: {money(Number(deal.amount_total))}</p>
-                              <p>Fechamento RD: {deal.closed_at ? new Date(deal.closed_at).toLocaleString("pt-BR") : "Não informado"}</p>
-                            </div>
-                          ))}
-                          {row.rdDeals.size === 0 && <p className="text-muted-foreground">Não há dados disponíveis ainda</p>}
-                        </div>
-                      </details>
-                    </td>
-                  </tr>;
-                })}
-              </tbody>
-            </table>
-        )}
           </TabsContent>
           <TabsContent value="opportunities" className="mt-4">
             {!opportunityTable.length ? <div className="flex min-h-40 items-center justify-center text-center text-sm text-muted-foreground">Nenhuma oportunidade RD no período selecionado.</div> : <div className="overflow-x-auto rounded-xl border border-border/50"><table className="w-full min-w-[1000px] text-left text-xs"><thead className="bg-muted/35 text-[10px] uppercase tracking-wide text-muted-foreground"><tr><th className="px-4 py-3">Campanha</th><th className="px-4 py-3">Conjunto</th><th className="px-4 py-3">Anúncio</th><th className="px-4 py-3 text-right">Oportunidades</th><th className="px-4 py-3 text-right">Taxa</th><th className="px-4 py-3 text-right">Vendas</th><th className="px-4 py-3 text-right">Receita</th><th className="px-4 py-3 text-right">Em negociação</th><th className="px-4 py-3">Status</th></tr></thead><tbody className="divide-y divide-border/45">{opportunityTable.map((row) => <tr key={`${row.campaign}-${row.adset}-${row.creative}`}><td className="max-w-[220px] truncate px-4 py-3 font-medium" title={row.campaign}>{row.campaign}</td><td className="max-w-[200px] truncate px-4 py-3 text-muted-foreground" title={row.adset}>{row.adset}</td><td className="max-w-[220px] truncate px-4 py-3 text-muted-foreground" title={row.creative}>{row.creative}</td><td className="px-4 py-3 text-right font-semibold tabular-nums">{row.opportunities}</td><td className="px-4 py-3 text-right tabular-nums">{row.rate.toFixed(1)}%</td><td className="px-4 py-3 text-right tabular-nums">{row.sales}</td><td className="px-4 py-3 text-right tabular-nums">{money(row.revenue)}</td><td className="px-4 py-3 text-right tabular-nums">{money(row.pipeline)}</td><td className="px-4 py-3">{row.statuses.includes("unmatched") ? <span className="text-amber-500">Inconclusiva</span> : <span className="text-emerald-400">Atribuída</span>}</td></tr>)}</tbody></table></div>}

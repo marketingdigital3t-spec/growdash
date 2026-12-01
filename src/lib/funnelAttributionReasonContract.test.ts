@@ -13,11 +13,11 @@ const table = readFileSync(
 
 describe("FunnelSalesAttribution reason and summary contract", () => {
   it("uses the attribution helper detail as the decision explanation", () => {
-    expect(component).toContain("resolveUtmAttribution(");
-    expect(component).toContain(".detail");
-    expect(component).toContain("row.reason");
+    // A resolucao por UTM e o rotulo de decisao vivem na tabela unificada.
+    expect(table).toContain("resolveUtmAttribution(");
     expect(table).toContain("attributionDecisionLabel(attribution.reason)");
     expect(table).toContain("attribution.detail");
+    expect(component).toContain("FunnelMediaSalesTable");
 
     expect(resolveUtmAttribution({}).detail).toBe("Sem UTM preenchido no RD para esta venda.");
     expect(resolveUtmAttribution({ utm_campaign: "Campanha livre" }).detail).toBe(

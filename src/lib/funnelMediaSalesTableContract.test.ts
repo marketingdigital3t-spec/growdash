@@ -14,10 +14,13 @@ const tableSource = readFileSync(
 
 describe("contrato da tabela unificada de mídia e vendas", () => {
   it("usa as colunas UTM e consome resolveUtmAttribution", () => {
-    expect(componentSource).toContain("resolveUtmAttribution(");
-    expect(componentSource).toContain("attributionDecisionLabel(");
+    // A tabela unificada vive em FunnelMediaSalesTable; o componente pai
+    // apenas monta os dados e a renderiza.
+    expect(tableSource).toContain("resolveUtmAttribution(");
+    expect(tableSource).toContain("attributionDecisionLabel(");
+    expect(componentSource).toContain("FunnelMediaSalesTable");
     for (const column of ["Campanha", "Conjunto", "Anúncio", "Leads", "Vendas", "Receita", "Ticket", "% rastreada", "Decisão"]) {
-      expect(componentSource).toContain(column);
+      expect(tableSource).toContain(column);
     }
   });
 
