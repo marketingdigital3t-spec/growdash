@@ -243,15 +243,15 @@ export function InsightsTable({ data }: InsightsTableProps) {
 
   const isSaturated = (r: InsightRow & { count: number }) => r.frequency > 3 && r.ctr < 1;
 
-  if (actionQuery.isLoading) {
-    return <div role="status" className="rounded-xl border border-border/60 bg-card/60 p-4 text-sm text-muted-foreground">Sincronizando resultados canônicos de leads da Meta…</div>;
-  }
-  if (actionQuery.isError) {
-    return <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-amber-700 dark:text-amber-300">Não foi possível confirmar leads e CPL da Meta neste recorte. A coluna legada `insights.leads` foi ignorada. {actionQuery.error instanceof Error ? actionQuery.error.message : ""}</div>;
-  }
+  const canonicalSnapshotStale = actionQuery.isError;
 
   return (
     <div className="space-y-3">
+      {canonicalSnapshotStale && (
+        <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          Dados podem estar desatualizados; o último snapshot salvo continua visível.
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[200px]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />

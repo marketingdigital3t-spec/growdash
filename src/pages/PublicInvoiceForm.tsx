@@ -357,9 +357,9 @@ export default function PublicInvoiceForm() {
     return (
       <PublicShell>
         <FileText className="mx-auto h-9 w-9 text-muted-foreground" />
-        <h1 className="mt-4 text-xl font-black">Link indisponível</h1>
+        <h1 className="mt-4 text-xl font-black">Não há dados disponíveis ainda</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Este link expirou, já foi utilizado ou não existe.
+          Este formulário não está disponível para preenchimento. Solicite um novo link ao responsável.
         </p>
       </PublicShell>
     );

@@ -124,7 +124,7 @@ export default function UsersPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const hasAllowedPage = form.role === "admin" || PAGES.some(({ key }) => form[key]);
 
-  const { data: users = [], isLoading, isError, error: usersError, refetch: refetchUsers } = useQuery({
+  const { data: users = [], isLoading, isError, refetch: refetchUsers } = useQuery({
     queryKey: ["managed_users", workspace?.id],
     enabled: !!workspace?.id && (!!isMaster || ["owner", "admin"].includes(workspace.role)),
     retry: false,
@@ -288,14 +288,20 @@ export default function UsersPage() {
           <CardContent className="pt-6 space-y-3">
             {isLoading && <p className="text-sm text-muted-foreground">Carregando...</p>}
             {isError && (
-              <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
-                <p className="font-medium text-destructive">Não foi possível carregar os usuários.</p>
-                <p className="mt-1 text-muted-foreground">{usersError instanceof Error ? usersError.message : "A consulta não respondeu."}</p>
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+                {users.length > 0 ? (
+                  <>
+                    <p className="font-medium text-amber-600">Dados podem estar desatualizados.</p>
+                    <p className="mt-1 text-muted-foreground">O último cadastro salvo continua visível.</p>
+                  </>
+                ) : (
+                  <p className="font-medium text-muted-foreground">Não há dados disponíveis ainda.</p>
+                )}
                 <Button className="mt-3" size="sm" variant="outline" onClick={() => void refetchUsers()}>Tentar novamente</Button>
               </div>
             )}
             {!isLoading && !isError && users.length === 0 && (
-              <p className="text-sm text-muted-foreground">Nenhum usuário criado ainda.</p>
+              <p className="text-sm text-muted-foreground">Não há dados disponíveis ainda.</p>
             )}
             <div className="mb-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px]">
               <label className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por nome ou e-mail" className="pl-9" /></label>

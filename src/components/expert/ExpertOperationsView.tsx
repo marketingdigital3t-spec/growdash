@@ -45,13 +45,15 @@ import { ExpertSheetLinkDialog } from "@/components/expert/ExpertSheetLinkDialog
 import { buildExpertResultMetrics } from "@/lib/expertResultMetrics";
 import { toast } from "@/hooks/use-toast";
 
+const NO_DATA_LABEL = "Não há dados disponíveis ainda";
+const STALE_DATA_LABEL = "Dados podem estar desatualizados";
 const brl = (cents: number | null | undefined) =>
   cents == null
-    ? "Indisponível"
+    ? NO_DATA_LABEL
     : (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const brlAmount = (amount: number | null | undefined) =>
   amount == null
-    ? "Indisponível"
+    ? NO_DATA_LABEL
     : amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dateLabel = (value: string | null | undefined) =>
   value ? new Date(`${value}T12:00:00`).toLocaleDateString("pt-BR") : "—";
@@ -620,11 +622,12 @@ export function ExpertOperationsView() {
                 Carregando grade de turmas…
               </CardContent>
             </Card>
-          ) : operations.classesError ? (
+          ) : operations.classesError && operations.classes.length === 0 ? (
             <Card className="w-full border-dashed sm:col-span-2 lg:col-span-4">
-              <CardContent className="flex items-center gap-3 p-8 text-sm text-destructive">
+              <CardContent className="flex items-center gap-3 p-8 text-sm text-muted-foreground">
                 <CircleAlert className="h-5 w-5" />
-                Não foi possível carregar as turmas. Tente atualizar novamente.
+                {NO_DATA_LABEL}
+                <span className="text-xs">{STALE_DATA_LABEL}</span>
               </CardContent>
             </Card>
           ) : visibleClasses.length ? (
@@ -706,7 +709,7 @@ export function ExpertOperationsView() {
                   className="h-44 w-full"
                   viewBox="0 0 520 220"
                   role="img"
-                  aria-label={`Funil de conversão com ${operations.traffic.totalLeads} leads Meta e ${commercialSalesCount ?? "vendas indisponíveis"} vendas confirmadas`}
+                  aria-label={`Funil de conversão com ${operations.traffic.totalLeads} leads Meta e ${commercialSalesCount ?? NO_DATA_LABEL} vendas confirmadas`}
                 >
                   <defs>
                     <linearGradient id="expert-funnel-leads" x1="0" x2="1">
@@ -724,19 +727,19 @@ export function ExpertOperationsView() {
                     Leads captados
                   </text>
                   <text x="260" y="91" textAnchor="middle" fill="white" fontSize="24" fontWeight="900">
-                    {operations.traffic.metricAvailability.leads?.available ? operations.traffic.totalLeads.toLocaleString("pt-BR") : "Indisponível"}
+                    {operations.traffic.metricAvailability.leads?.available ? operations.traffic.totalLeads.toLocaleString("pt-BR") : NO_DATA_LABEL}
                   </text>
                   <text x="260" y="153" textAnchor="middle" fill="white" fontSize="15" fontWeight="800">
                     Vendas confirmadas
                   </text>
                   <text x="260" y="179" textAnchor="middle" fill="white" fontSize="22" fontWeight="900">
-                    {operations.commercialSalesLoading ? "Carregando" : commercialSalesCount == null ? "Indisponível" : commercialSalesCount.toLocaleString("pt-BR")}
+                    {operations.commercialSalesLoading ? NO_DATA_LABEL : commercialSalesCount == null ? NO_DATA_LABEL : commercialSalesCount.toLocaleString("pt-BR")}
                   </text>
                 </svg>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>Fontes: leads Meta Ads · vendas RD Station CRM</span>
                   <span className="font-bold text-foreground">
-                    Conversão: {conversion == null ? "Indisponível" : `${conversion.toFixed(1)}%`}
+                    Conversão: {conversion == null ? NO_DATA_LABEL : `${conversion.toFixed(1)}%`}
                   </span>
                 </div>
               </div>
@@ -748,28 +751,28 @@ export function ExpertOperationsView() {
             [
               "Investimento em tráfego",
               operations.traffic.spend == null
-                ? "Indisponível"
+                ? NO_DATA_LABEL
                 : brl(Math.round(operations.traffic.spend * 100)),
             ],
             [
               "Faturamento",
               operations.commercialSalesLoading
-                ? "Carregando"
-                : commercialRevenue == null ? "Indisponível" : brlAmount(commercialRevenue),
+                ? NO_DATA_LABEL
+                : commercialRevenue == null ? NO_DATA_LABEL : brlAmount(commercialRevenue),
             ],
             [
               "Leads",
               operations.traffic.metricAvailability.leads?.available
                 ? operations.traffic.totalLeads
-                : "Indisponível",
+                : NO_DATA_LABEL,
             ],
             [
               "Vendas",
               operations.commercialSalesLoading
-                ? "Carregando"
-                : commercialSalesCount == null ? "Indisponível" : commercialSalesCount,
+                ? NO_DATA_LABEL
+                : commercialSalesCount == null ? NO_DATA_LABEL : commercialSalesCount,
             ],
-            ["Conversão", conversion == null ? "Indisponível" : `${conversion.toFixed(1)}%`],
+            ["Conversão", conversion == null ? NO_DATA_LABEL : `${conversion.toFixed(1)}%`],
           ].map(([label, value]) => (
             <Card key={String(label)} className="expert-ops-card">
               <CardContent className="p-3">
@@ -855,7 +858,7 @@ export function ExpertOperationsView() {
               <div className="mt-2 text-[10px] font-black uppercase tracking-wider text-muted-foreground">
                 Margem disponível
               </div>
-              <div className="mt-1 text-lg font-black">Indisponível</div>
+              <div className="mt-1 text-lg font-black">{NO_DATA_LABEL}</div>
             </CardContent>
           </Card>
         </div>

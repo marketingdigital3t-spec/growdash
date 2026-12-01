@@ -713,7 +713,7 @@ export default function Campaigns() {
     ? campaignError.message
     : campaignVisualTimedOut
       ? "A lista de campanhas não respondeu em 5 segundos. A atualização continua em segundo plano; nenhum valor foi convertido em zero."
-      : "Não foi possível consultar os dados.";
+      : "Dados podem estar desatualizados; o último snapshot salvo continua visível.";
   const campaignDisplay = campaignDisplayState({
     pending: isLoading || isFetching || isLoadingAdAccounts,
     hasSnapshot: campaignHasSnapshot,
@@ -1100,7 +1100,7 @@ export default function Campaigns() {
   // apenas refinamentos opcionais da lista já carregada diretamente do banco.
   const descendantCampaignIds = useMemo(() => {
     if (selectedIds.size > 0) return selectedIds;
-    // A consulta principal pode estar indisponível enquanto a hierarquia
+    // A consulta principal pode estar sem atualização enquanto a hierarquia
     // independente já está disponível. Não transforme esse estado em um
     // conjunto vazio que esconderia anúncios reais sob um filtro de saúde.
     if (healthFilter !== "all" && campaigns.length > 0) return new Set(levelCampaigns.map((campaign: any) => campaign.id));
@@ -1217,7 +1217,7 @@ export default function Campaigns() {
   const activeColumnFilterCount = Object.values(columnFilters).filter((value) => value.trim()).length;
   const campaignCountLabel = campaignHasSnapshot
     ? `Campanhas (${filtered.length})`
-    : campaignVisualTimedOut ? "Campanhas (indisponível)" : (isLoading || isFetching ? "Campanhas (carregando…)" : "Campanhas");
+    : campaignVisualTimedOut ? (campaigns.length ? `Campanhas (${campaigns.length})` : "Campanhas") : (isLoading || isFetching ? "Campanhas (carregando…)" : "Campanhas");
   const cellW = (k: CampColKey) => ({ width: camp.colWidths[k], minWidth: camp.colWidths[k], maxWidth: camp.colWidths[k] });
   const adsetCellW = (k: AdsetColKey) => ({ width: adset.colWidths[k], minWidth: adset.colWidths[k], maxWidth: adset.colWidths[k] });
   const adCellW = (k: AdColKey) => ({ width: ad.colWidths[k], minWidth: ad.colWidths[k], maxWidth: ad.colWidths[k] });
@@ -1510,25 +1510,25 @@ export default function Campaigns() {
                             onClick={() => !c.catalogMissing && setDetailCampaignId(c.id)}
                           >
                             <TableCell style={{ ...cellW("check"), left: 0 }} className={cn("sticky z-20 transition-colors group-hover:bg-muted", stickySurface)} onClick={(e) => e.stopPropagation()}>
-                              <Checkbox className="campaign-select-checkbox h-4 w-4 rounded-full border-primary/80" checked={selectedIds.has(c.id)} disabled={c.catalogMissing} aria-label={c.catalogMissing ? "Campanha somente leitura: catálogo Meta indisponível" : `Selecionar ${c.name}`} onCheckedChange={() => toggleSelect(c.id)} />
+                              <Checkbox className="campaign-select-checkbox h-4 w-4 rounded-full border-primary/80" checked={selectedIds.has(c.id)} disabled={c.catalogMissing} aria-label={c.catalogMissing ? "Campanha somente leitura: catálogo Meta não sincronizado" : `Selecionar ${c.name}`} onCheckedChange={() => toggleSelect(c.id)} />
                             </TableCell>
                             {showColumn("delivery") && <TableCell style={{ ...cellW("delivery"), left: camp.colWidths.check }} className={cn("campaign-status-cell sticky z-20 text-xs transition-colors group-hover:bg-muted", stickySurface)} onClick={(event) => event.stopPropagation()}>
-                              {c.catalogMissing ? <span className="text-muted-foreground">Indisponível</span> : <button type="button" aria-label={`Editar status de ${c.name}: ${getStatusBadge(c.status).label}`} title={`Editar status: ${getStatusBadge(c.status).label}`} onClick={() => setEditingEntity({ type: "campaign", id: c.id, name: c.name, status: c.status, dailyBudget: c.daily_budget ?? c.budget })} className="inline-flex items-center justify-center rounded-md px-1 py-1 text-left transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"><span className={cn("campaign-row-toggle relative h-5 w-9 shrink-0 rounded-full border transition-colors", normalizeStatus(c.status) === "ACTIVE" ? "border-blue-600 bg-[#0866FF] dark:border-[#f3f4f6] dark:bg-[#f3f4f6]" : "border-[#8A8D91] bg-[#8A8D91] dark:border-[#6f7782] dark:bg-[#6f7782]")}><span className={cn("absolute top-0.5 h-3.5 w-3.5 rounded-full shadow-sm transition-all", normalizeStatus(c.status) === "ACTIVE" ? "left-[17px] bg-white dark:bg-[#090909]" : "left-0.5 bg-white")} /></span></button>}
+                              {c.catalogMissing ? <span className="text-muted-foreground">Não há dados disponíveis ainda</span> : <button type="button" aria-label={`Editar status de ${c.name}: ${getStatusBadge(c.status).label}`} title={`Editar status: ${getStatusBadge(c.status).label}`} onClick={() => setEditingEntity({ type: "campaign", id: c.id, name: c.name, status: c.status, dailyBudget: c.daily_budget ?? c.budget })} className="inline-flex items-center justify-center rounded-md px-1 py-1 text-left transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"><span className={cn("campaign-row-toggle relative h-5 w-9 shrink-0 rounded-full border transition-colors", normalizeStatus(c.status) === "ACTIVE" ? "border-blue-600 bg-[#0866FF] dark:border-[#f3f4f6] dark:bg-[#f3f4f6]" : "border-[#8A8D91] bg-[#8A8D91] dark:border-[#6f7782] dark:bg-[#6f7782]")}><span className={cn("absolute top-0.5 h-3.5 w-3.5 rounded-full shadow-sm transition-all", normalizeStatus(c.status) === "ACTIVE" ? "left-[17px] bg-white dark:bg-[#090909]" : "left-0.5 bg-white")} /></span></button>}
                             </TableCell>}
                             <TableCell style={{ ...cellW("name"), left: camp.colWidths.check + camp.colWidths.delivery }} className={cn("campaign-name-cell sticky z-20 border-r border-border/80 font-medium shadow-[8px_0_14px_-14px_rgba(0,0,0,.18)] transition-colors group-hover:bg-muted", stickySurface)}>
                               <div className="flex min-w-0 items-center gap-3">
-                                <span className="campaign-name-link block min-w-0 truncate font-medium text-foreground" title={c.catalogMissing ? `${c.name} · somente Insights; metadados de catálogo indisponíveis` : c.name}>{c.name}{c.catalogMissing && <span className="ml-2 text-[9px] font-normal text-amber-600">Somente Insights · catálogo indisponível</span>}</span>
+                                <span className="campaign-name-link block min-w-0 truncate font-medium text-foreground" title={c.catalogMissing ? `${c.name} · somente Insights; metadados de catálogo não sincronizados` : c.name}>{c.name}{c.catalogMissing && <span className="ml-2 text-[9px] font-normal text-amber-600">Somente Insights · catálogo não sincronizado</span>}</span>
                                 {!c.catalogMissing && <Pencil className="campaign-row-edit ml-auto h-4 w-4 shrink-0" aria-hidden="true" />}
                               </div>
                             </TableCell>
-                            {showColumn("deliveryStatus") && <TableCell style={cellW("deliveryStatus")} className="text-xs">{c.catalogMissing ? <span className="text-muted-foreground">Indisponível</span> : <span className="inline-flex items-center gap-2"><StatusDot status={c.status} />{getStatusBadge(c.status).label}</span>}</TableCell>}
+                            {showColumn("deliveryStatus") && <TableCell style={cellW("deliveryStatus")} className="text-xs">{c.catalogMissing ? <span className="text-muted-foreground">Não há dados disponíveis ainda</span> : <span className="inline-flex items-center gap-2"><StatusDot status={c.status} />{getStatusBadge(c.status).label}</span>}</TableCell>}
                             {showColumn("actions") && <TableCell style={cellW("actions")} className="text-left" onClick={(event) => event.stopPropagation()}><button type="button" className="campaign-row-actions inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50" aria-label={`Abrir ações de ${c.name}`} onClick={() => !c.catalogMissing && setDetailCampaignId(c.id)}><MoreHorizontal className="h-4 w-4" /></button></TableCell>}
                             {showColumn("objective") && <TableCell style={cellW("objective")} className="truncate text-xs text-muted-foreground" title={c.objective || "Não informado"}>{c.objective || "—"}</TableCell>}
                             {showColumn("leads") && <TableCell style={cellW("leads")} className={cn("text-right tabular-nums text-sm", sortBg("leads"))} onClick={(event) => event.stopPropagation()}><CampaignResultCell campaign={c} onOpen={() => !c.catalogMissing && setDetailCampaignId(c.id)} /></TableCell>}
                             {showColumn("reach") && <TableCell style={cellW("reach")} className={cn("text-right tabular-nums text-sm", sortBg("reach"))}><AnimatedNumber value={c.reach} decimals={0} /></TableCell>}
                             {showColumn("frequency") && <TableCell style={cellW("frequency")} className={cn("text-right tabular-nums text-sm", sortBg("frequency"))}><AnimatedNumber value={c.frequency} decimals={2} /></TableCell>}
                             {showColumn("cpl") && <TableCell style={cellW("cpl")} className={cn("text-right tabular-nums text-sm", sortBg("cpl"))}><AnimatedNumber value={c.costPerResult ?? c.cpl} prefix="R$ " decimals={2} /></TableCell>}
-                            {showColumn("budget") && <TableCell style={cellW("budget")} className={cn("text-right tabular-nums text-sm", sortBg("budget"))}>{c.catalogMissing ? <span className="text-muted-foreground">Indisponível</span> : <><AnimatedNumber value={c.budget} prefix="R$ " decimals={2} /><span className="block text-[11px] text-muted-foreground">Diário</span></>}</TableCell>}
+                            {showColumn("budget") && <TableCell style={cellW("budget")} className={cn("text-right tabular-nums text-sm", sortBg("budget"))}>{c.catalogMissing ? <span className="text-muted-foreground">Não há dados disponíveis ainda</span> : <><AnimatedNumber value={c.budget} prefix="R$ " decimals={2} /><span className="block text-[11px] text-muted-foreground">Diário</span></>}</TableCell>}
                             {showColumn("spend") && <TableCell style={cellW("spend")} className={cn("text-right tabular-nums text-sm", sortBg("spend"))}><AnimatedNumber value={c.spend} prefix="R$ " decimals={2} /></TableCell>}
                             {showColumn("impressions") && <TableCell style={cellW("impressions")} className={cn("text-right tabular-nums text-sm", sortBg("impressions"))}><AnimatedNumber value={c.impressions} decimals={0} /></TableCell>}
                             {showColumn("cpm") && <TableCell style={cellW("cpm")} className={cn("text-right tabular-nums text-sm", sortBg("cpm"))}><AnimatedNumber value={c.cpm} prefix="R$ " decimals={2} /></TableCell>}
@@ -1578,7 +1578,7 @@ export default function Campaigns() {
                         {showColumn("linkCpc") && <CampaignTotalCell width={camp.colWidths.linkCpc} value={totalLinkCpc.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} label="Por clique no link" />}
                         {showColumn("uniqueLinkCtr") && <CampaignTotalCell width={camp.colWidths.uniqueLinkCtr} value={`${totalUniqueLinkCtr.toFixed(2).replace(".", ",")}%`} label="Taxa total" />}
                         {showColumn("cpm") && <CampaignTotalCell width={camp.colWidths.cpm} value={totalCpm.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} label="Por 1.000 impressões" />}
-                        {showColumn("budget") && <CampaignTotalCell width={camp.colWidths.budget} value={totals.budget.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} label={hasUnavailableBudgets ? "Orçamentos disponíveis · alguns indisponíveis" : "Orçamento somado"} />}
+                        {showColumn("budget") && <CampaignTotalCell width={camp.colWidths.budget} value={totals.budget.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} label={hasUnavailableBudgets ? "Orçamentos disponíveis · alguns não sincronizados" : "Orçamento somado"} />}
                         {showColumn("leads") && <CampaignTotalCell width={camp.colWidths.leads} value={primaryResultTotal.toLocaleString("pt-BR")} label="Soma do resultado principal" />}
                         {showColumn("cpl") && <CampaignTotalCell width={camp.colWidths.cpl} value={primaryResultCpl.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} label="Por resultado principal" />}
                         {showColumn("spend") && <CampaignTotalCell width={camp.colWidths.spend} value={totals.spend.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} label="Total usado" />}
@@ -2114,7 +2114,7 @@ function AnalysisCampaignAlert({ campaign, health, targetCpl, accountName, onOpe
           <h4 className="mt-2 truncate text-sm font-black">{campaign.name}</h4>
           <p className="mt-1 truncate text-[10px] text-muted-foreground">BM: {accountName} · Alvo CPL: {targetCpl > 0 ? targetCpl.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "não definido"}</p>
         </div>
-        <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-[9px] text-muted-foreground">{Number.isFinite(days) ? `${days.toFixed(1)}d ativa` : "idade indisponível"}</span>
+        <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-[9px] text-muted-foreground">{Number.isFinite(days) ? `${days.toFixed(1)}d ativa` : "Não há dados disponíveis ainda"}</span>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
         <IssueMetric label="Investido" value={campaign.spend.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} />
@@ -2131,13 +2131,13 @@ function IssueMetric({ label, value }: { label: string; value: string }) {
 }
 
 function UnavailableMetric() {
-  return <span className="text-[10px] text-muted-foreground" title="Essa métrica não está coberta pelos fatos de Insights disponíveis">Indisponível</span>;
+  return <span className="text-[10px] text-muted-foreground" title="Essa métrica não está coberta pelos fatos de Insights disponíveis">Não há dados disponíveis ainda</span>;
 }
 
 function CampaignMobileCard({ campaign, selected, health, onSelect, onOpen, onEdit }: { campaign: any; selected: boolean; health: CampaignHealth; onSelect: () => void; onOpen: () => void; onEdit: () => void }) {
   const healthOption = HEALTH_OPTIONS.find((item) => item.id === health)!;
   const primary = campaignPrimaryResult(campaign);
-  return <article className={cn("rounded-xl border bg-card p-3", selected ? "border-primary bg-primary/5" : "border-border")}><div className="flex items-start gap-3"><Checkbox className="campaign-select-checkbox" checked={selected} disabled={campaign.catalogMissing} onCheckedChange={onSelect} aria-label={`Selecionar ${campaign.name}`} /><button type="button" onClick={onOpen} disabled={campaign.catalogMissing} className="min-w-0 grow text-left disabled:cursor-default disabled:opacity-100"><span className="block truncate text-sm font-black">{campaign.name}</span><span className="mt-1 flex items-center gap-1 text-[9px] font-bold uppercase text-muted-foreground"><span className={cn("h-2 w-2 rounded-full", healthOption.dot)} />{healthOption.label} · {campaign.catalogMissing ? "Catálogo indisponível" : getStatusBadge(campaign.status).label}</span>{campaign.catalogMissing && <span className="mt-1 block text-[9px] text-amber-600">Somente Insights · status e orçamento indisponíveis</span>}</button>{!campaign.catalogMissing && <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={onEdit}><Pencil className="h-4 w-4" /></Button>}</div><button type="button" onClick={onOpen} disabled={campaign.catalogMissing} className="mt-3 grid w-full grid-cols-2 gap-2 text-left disabled:cursor-default"><IssueMetric label="Investimento" value={campaign.spend.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} /><IssueMetric label={primary.label} value={primary.value.toLocaleString("pt-BR")} /><IssueMetric label="Custo / resultado" value={(campaign.costPerResult ?? campaign.cpl).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} /><IssueMetric label="CTR" value={`${campaign.ctr.toFixed(2).replace(".", ",")}%`} /></button></article>;
+  return <article className={cn("rounded-xl border bg-card p-3", selected ? "border-primary bg-primary/5" : "border-border")}><div className="flex items-start gap-3"><Checkbox className="campaign-select-checkbox" checked={selected} disabled={campaign.catalogMissing} onCheckedChange={onSelect} aria-label={`Selecionar ${campaign.name}`} /><button type="button" onClick={onOpen} disabled={campaign.catalogMissing} className="min-w-0 grow text-left disabled:cursor-default disabled:opacity-100"><span className="block truncate text-sm font-black">{campaign.name}</span><span className="mt-1 flex items-center gap-1 text-[9px] font-bold uppercase text-muted-foreground"><span className={cn("h-2 w-2 rounded-full", healthOption.dot)} />{healthOption.label} · {campaign.catalogMissing ? "Status não sincronizado" : getStatusBadge(campaign.status).label}</span>{campaign.catalogMissing && <span className="mt-1 block text-[9px] text-amber-600">Somente Insights · status e orçamento não sincronizados</span>}</button>{!campaign.catalogMissing && <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={onEdit}><Pencil className="h-4 w-4" /></Button>}</div><button type="button" onClick={onOpen} disabled={campaign.catalogMissing} className="mt-3 grid w-full grid-cols-2 gap-2 text-left disabled:cursor-default"><IssueMetric label="Investimento" value={campaign.spend.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} /><IssueMetric label={primary.label} value={primary.value.toLocaleString("pt-BR")} /><IssueMetric label="Custo / resultado" value={(campaign.costPerResult ?? campaign.cpl).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} /><IssueMetric label="CTR" value={`${campaign.ctr.toFixed(2).replace(".", ",")}%`} /></button></article>;
 }
 
 function LevelMobileCard({ entity, onOpen }: { entity: MetaDetailEntity; onOpen: () => void }) {
@@ -2153,7 +2153,7 @@ function CampaignUnavailableState({ message, onRetry }: { message: string; onRet
   return <section className="grid min-h-64 place-items-center border-t border-border bg-card p-6 text-center">
     <div className="max-w-md">
       <TriangleAlert className="mx-auto h-8 w-8 text-amber-500" />
-      <h2 className="mt-3 text-sm font-black">Campanhas indisponíveis neste momento</h2>
+      <h2 className="mt-3 text-sm font-black">Campanhas não sincronizados neste momento</h2>
       <p className="mt-2 text-xs text-muted-foreground">{message}</p>
       <p className="mt-1 text-xs text-muted-foreground">Nenhuma contagem ou valor zero foi inferido enquanto a Meta não confirma o recorte.</p>
       <Button className="mt-4" variant="outline" size="sm" onClick={onRetry}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button>

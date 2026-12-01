@@ -224,7 +224,7 @@ export default function FunnelAnalysis() {
         if (disposed) return;
         setRdLastUpdatedAt(new Date());
         setRdLiveError(stagesResult.status === "rejected" || (stagesResult.status === "fulfilled" && stagesResult.value.isError)
-          ? "O catálogo de etapas está indisponível; a distribuição usa a etapa salva em cada negociação."
+          ? "O catálogo de etapas não está disponível; a distribuição usa a etapa salva em cada negociação."
           : null);
         setRdLiveState("fresh");
       } catch (error) {
@@ -878,16 +878,16 @@ export default function FunnelAnalysis() {
                     {activeFunnels.length === 0
                       ? "Nenhum funil RD ativo disponível."
                       : !renderableStages
-                        ? "O catálogo de etapas do RD não está disponível."
+                        ? "Não há dados disponíveis ainda para o catálogo de etapas do RD."
                     : rdPeriodError
-                      ? "Não foi possível confirmar as negociações RD deste recorte."
+                      ? (periodAnalytics.totalLeads > 0 ? "Snapshot anterior das negociações RD" : "Não há dados disponíveis ainda")
                       : "Nenhuma negociação encontrada no histórico sincronizado."}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {!renderableStages
-                      ? "A distribuição usa as etapas salvas nas negociações; o histórico de movimentações entre etapas continua indisponível. O período acima continua sendo usado para comparar a mídia Meta."
+                      ? "A distribuição usa as etapas salvas nas negociações; o histórico de movimentações entre etapas não está disponível. O período acima continua sendo usado para comparar a mídia Meta."
                     : rdPeriodError
-                      ? `${rdPeriodErrorMessage || "A consulta expirou ou a sincronização está incompleta."} O snapshot anterior foi preservado; não exibiremos zero como se fosse ausência de negociações.`
+                      ? "Dados podem estar desatualizados; o último snapshot salvo continua visível."
                       : "O período acima usa a data de entrada para leads e a data de fechamento para vendas, comparando a mídia Meta no mesmo intervalo."}
                   </p>
                 </div>
@@ -1007,11 +1007,9 @@ export default function FunnelAnalysis() {
                 isLoading: loadingInsights || funnelMeta.isLoading,
               }}>
                 <div className="space-y-6">
-                  {funnelMeta.actionsLoading
-                    ? <div className="rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground" role="status">Aguardando confirmação das ações Meta para mostrar leads por campanha.</div>
-                    : !funnelMeta.data.metricAvailability.leads?.available
-                      ? <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs text-amber-700 dark:text-amber-300" role="status">Leads Meta indisponíveis neste recorte; não exibiremos o total legado de `insights.leads`. {funnelMeta.data.metricAvailability.leads?.reason || "Ações Meta ainda não confirmadas."}</div>
-                      : <CampaignResultsTable />}
+                  {funnelMeta.actionsLoading || !funnelMeta.data.metricAvailability.leads?.available
+                    ? <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs text-amber-700 dark:text-amber-300" role="status">Dados podem estar desatualizados; o último snapshot salvo continua visível.</div>
+                    : <CampaignResultsTable />}
                   <AskAICard accountIds={actionScopeAccountIds} startDate={businessDateKey(startDate)} endDate={businessDateKey(endDate)} />
                 </div>
               </DashboardProvider>

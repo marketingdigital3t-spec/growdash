@@ -1140,9 +1140,9 @@ export default function KanbanPage() {
           <div className="gd-panel grid min-h-96 place-items-center p-8 text-center">
             <div>
               <LayoutGrid className="mx-auto h-8 w-8 text-destructive" />
-              <h2 className="mt-3 font-black">Não foi possível carregar este quadro</h2>
+              <h2 className="mt-3 font-black">Não há dados disponíveis ainda</h2>
               <p className="mt-1 max-w-md text-sm text-muted-foreground">
-                {errorMessage(detailsQuery.error)}
+                Dados podem estar desatualizados. Tente atualizar quando a conexão voltar.
               </p>
               <Button
                 className="mt-4"
@@ -1301,9 +1301,9 @@ export default function KanbanPage() {
         <div className="gd-panel grid min-h-64 place-items-center p-8 text-center">
           <div>
             <LayoutGrid className="mx-auto h-8 w-8 text-destructive" />
-            <h2 className="mt-3 font-black">Não foi possível carregar os quadros</h2>
+            <h2 className="mt-3 font-black">Não há dados disponíveis ainda</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Verifique a conexão e tente novamente.
+              Dados podem estar desatualizados. Tente atualizar quando a conexão voltar.
             </p>
             <Button className="mt-4" variant="outline" onClick={() => void boardsQuery.refetch()}>
               Tentar novamente

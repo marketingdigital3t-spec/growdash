@@ -13,12 +13,19 @@ export function isMetricAvailable(availability: MetricAvailability | null | unde
     || availability?.state === "empty_confirmed";
 }
 
+/**
+ * Formata o valor de uma métrica respeitando a disponibilidade.
+ *
+ * Nenhum bloco pode exibir "Indisponível" nem ficar em carregamento
+ * eterno: sem snapshot, o texto é "Não há dados disponíveis ainda"; durante
+ * a revalidação de um snapshot existente, o valor continua sendo exibido.
+ */
 export function displayMetricValue<T>(
   value: number,
   availability: MetricAvailability | null | undefined,
   formatter: (value: number) => T,
 ): T | string {
-  if (availability?.state === "loading") return "Carregando…";
-  if (!isMetricAvailable(availability)) return "Indisponível";
+  if (availability?.state === "loading") return "Não há dados disponíveis ainda";
+  if (!isMetricAvailable(availability)) return "Não há dados disponíveis ainda";
   return formatter(value);
 }

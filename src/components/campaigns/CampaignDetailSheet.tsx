@@ -87,7 +87,10 @@ export function CampaignDetailSheet({ open, onOpenChange, campaign, startDate, e
   const setTarget = useSetCampaignTarget();
   const { data: changes = [] } = useCampaignChanges(campaign?.id);
   const { data: breakdowns } = useCampaignBreakdowns(campaign?.id);
-  const { data: actionTotals = [], error: actionError, isError: actionIsError } = useCampaignActionTotals(campaign?.id, startDate, endDate, attributionWindow);
+  const { data: actionTotalsData, isError: actionIsError } = useCampaignActionTotals(campaign?.id, startDate, endDate, attributionWindow);
+  const actionTotals = actionTotalsData ?? [];
+  // An empty array is still a valid successful snapshot; only undefined means no snapshot exists.
+  const hasActionSnapshot = actionTotalsData !== undefined;
   const { data: customMetrics = [] } = useCustomMetrics();
   const [targetInput, setTargetInput] = useState("");
   const [panelSize, setPanelSize] = useState<"compact" | "normal" | "maximized">("normal");
@@ -267,12 +270,12 @@ export function CampaignDetailSheet({ open, onOpenChange, campaign, startDate, e
           type="button"
           className="mt-3 flex w-full items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-left transition hover:border-primary/45 hover:bg-primary/10"
           onClick={() => document.getElementById("campaign-meta-events")?.scrollIntoView({ behavior: "smooth", block: "center" })}
-          title={actionIsError ? (actionError instanceof Error ? actionError.message : "Falha ao consultar eventos Meta.") : actionTotals.length ? actionTotals.map((item) => `${friendlyActionLabel(item.action_type)}: ${Number(item.total || 0).toLocaleString("pt-BR")}`).join("\n") : "Nenhum evento detalhado foi sincronizado neste período."}
+          title={actionTotals.length ? actionTotals.map((item) => `${friendlyActionLabel(item.action_type)}: ${Number(item.total || 0).toLocaleString("pt-BR")}`).join("\n") : "Não há dados disponíveis ainda"}
         >
           <span><b className="block text-xs">Resultados e eventos da campanha</b><small className="text-[10px] text-muted-foreground">Passe o mouse para ver o resumo ou clique para abrir o detalhamento.</small></span>
-          <span className={cn("shrink-0 rounded-full border px-2 py-1 text-[10px] font-black", actionIsError ? "border-destructive/40 bg-destructive/5 text-destructive" : "border-primary/30 bg-background text-primary")}>{actionIsError ? "Erro ao consultar" : `${actionEventTotal.toLocaleString("pt-BR")} eventos`}</span>
+          <span className={cn("shrink-0 rounded-full border px-2 py-1 text-[10px] font-black", actionIsError && hasActionSnapshot ? "border-amber-500/40 bg-amber-500/5 text-amber-700" : "border-primary/30 bg-background text-primary")}>{actionTotals.length ? `${actionEventTotal.toLocaleString("pt-BR")} eventos` : "Não há dados disponíveis ainda"}</span>
         </button>
-        {actionIsError && <p className="mt-2 text-[11px] text-destructive" role="alert">Não foi possível consultar os eventos Meta: {actionError instanceof Error ? actionError.message : "erro desconhecido"}</p>}
+        {actionIsError && <p className="mt-2 text-[11px] text-amber-700" role="status">{hasActionSnapshot ? "Dados podem estar desatualizados." : "Não há dados disponíveis ainda"}</p>}
 
         {/* Daily mini chart */}
         {dailyData.length > 0 && (

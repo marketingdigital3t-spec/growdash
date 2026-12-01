@@ -156,7 +156,7 @@ export function RDIntegrationCard() {
 
         {integrationLoadFailed && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
-            <span>Não foi possível verificar a conexão: {integrationLoadError instanceof Error ? integrationLoadError.message : "erro de consulta"}.</span>
+            <span>Dados podem estar desatualizados: {integrationLoadError instanceof Error ? integrationLoadError.message : "erro de consulta"}.</span>
             <Button type="button" size="sm" variant="outline" onClick={() => void refetchIntegration()}>Tentar novamente</Button>
           </div>
         )}

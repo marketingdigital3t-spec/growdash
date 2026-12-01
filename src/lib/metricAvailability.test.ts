@@ -8,8 +8,12 @@ describe("metricAvailability", () => {
     const loading: MetricAvailability = { state: "loading" };
     const unavailable: MetricAvailability = { state: "unavailable", reason: "RD indisponível" };
 
-    expect(displayMetricValue(0, loading, formatter)).toBe("Carregando…");
-    expect(displayMetricValue(0, unavailable, formatter)).toBe("Indisponível");
+    // Nenhum bloco pode ficar "Indisponível" nem em carregamento eterno:
+    // sem snapshot, o texto é sempre o de ausência de dados.
+    expect(displayMetricValue(0, loading, formatter)).toBe("Não há dados disponíveis ainda");
+    expect(displayMetricValue(0, unavailable, formatter)).toBe("Não há dados disponíveis ainda");
+    expect(displayMetricValue(0, loading, formatter)).not.toContain("Indisponível");
+    expect(displayMetricValue(0, unavailable, formatter)).not.toContain("Carregando");
     expect(isMetricAvailable(loading)).toBe(false);
     expect(isMetricAvailable(unavailable)).toBe(false);
   });

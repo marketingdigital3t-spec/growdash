@@ -9,7 +9,7 @@ describe("Expert dashboard metric availability", () => {
       isFetching: false,
       isError: true,
       isPlaceholderData: false,
-    })).toEqual({ state: "unavailable", reason: "Não foi possível consultar as contas autorizadas para este recorte." });
+    })).toEqual({ state: "unavailable", reason: "Dados das contas autorizadas ainda não foram confirmados para este recorte." });
   });
 
   it("keeps an empty placeholder account cache loading until the server confirms it", () => {

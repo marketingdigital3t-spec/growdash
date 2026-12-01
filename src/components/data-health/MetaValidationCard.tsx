@@ -142,9 +142,9 @@ export function MetaValidationCard({ adAccountIds, startDate, endDate }: {
                     <>
                     <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 xl:grid-cols-7">
                       <Metric label="Spend" db={fmtMoney(r.db.spend)} meta={fmtMoney(r.meta.spend)} pct={r.drift.spendPct} />
-                      <Metric label="Leads" db={leadScopeComplete ? fmt(r.db.leads) : "Indisponível"} meta={leadScopeComplete ? fmt(r.meta.leads) : "Indisponível"} pct={leadScopeComplete ? r.drift.leadsPct : undefined} />
+                      <Metric label="Leads" db={leadScopeComplete ? fmt(r.db.leads) : "Não há dados disponíveis ainda"} meta={leadScopeComplete ? fmt(r.meta.leads) : "Não há dados disponíveis ainda"} pct={leadScopeComplete ? r.drift.leadsPct : undefined} />
                       <Metric label="Formulários" db={fmt(r.db.leadParts?.forms ?? 0)} meta={fmt(r.meta.leadParts?.forms ?? 0)} />
-                      <Metric label="Site" db={leadScopeComplete ? fmt(r.db.leadParts?.site ?? 0) : "Indisponível"} meta={leadScopeComplete ? fmt(r.meta.leadParts?.site ?? 0) : "Indisponível"} />
+                      <Metric label="Site" db={leadScopeComplete ? fmt(r.db.leadParts?.site ?? 0) : "Não há dados disponíveis ainda"} meta={leadScopeComplete ? fmt(r.meta.leadParts?.site ?? 0) : "Não há dados disponíveis ainda"} />
                       <Metric label="Conversas" db={fmt(r.db.leadParts?.conversations ?? 0)} meta={fmt(r.meta.leadParts?.conversations ?? 0)} />
                       <Metric label="Clicks" db={fmt(r.db.clicks)} meta={fmt(r.meta.clicks)} pct={r.drift.clicksPct} />
                       <Metric label="Impressões" db={fmt(r.db.impressions)} meta={fmt(r.meta.impressions)} pct={r.drift.impressionsPct} />
@@ -163,8 +163,8 @@ export function MetaValidationCard({ adAccountIds, startDate, endDate }: {
                         {r.campaignBreakdown.map((campaign) => (
                           <div key={campaign.campaignId} className="rounded border border-border/50 p-2">
                             <p className="font-medium text-foreground">{campaign.campaignName} <span className="font-mono text-muted-foreground">· {campaign.campaignId}</span></p>
-                            <p>Investimento: Meta {fmtMoney(campaign.meta.spend)} / banco {fmtMoney(campaign.db.spend)} · leads: {leadScopeComplete ? `Meta ${fmt(campaign.meta.forms + campaign.meta.site + campaign.meta.conversations)} / banco ${fmt(campaign.db.forms + campaign.db.site + campaign.db.conversations)}` : "Indisponível até confirmar o destino dos anúncios"}</p>
-                            <p>Forms: {fmt(campaign.meta.forms)} / {fmt(campaign.db.forms)} · site: {leadScopeComplete ? `${fmt(campaign.meta.site)} / ${fmt(campaign.db.site)}` : "Indisponível"} · conversas: {fmt(campaign.meta.conversations)} / {fmt(campaign.db.conversations)}</p>
+                            <p>Investimento: Meta {fmtMoney(campaign.meta.spend)} / banco {fmtMoney(campaign.db.spend)} · leads: {leadScopeComplete ? `Meta ${fmt(campaign.meta.forms + campaign.meta.site + campaign.meta.conversations)} / banco ${fmt(campaign.db.forms + campaign.db.site + campaign.db.conversations)}` : "Não há dados disponíveis ainda"}</p>
+                            <p>Forms: {fmt(campaign.meta.forms)} / {fmt(campaign.db.forms)} · site: {leadScopeComplete ? `${fmt(campaign.meta.site)} / ${fmt(campaign.db.site)}` : "Não há dados disponíveis ainda"} · conversas: {fmt(campaign.meta.conversations)} / {fmt(campaign.db.conversations)}</p>
                           </div>
                         ))}
                       </div>

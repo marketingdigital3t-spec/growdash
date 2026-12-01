@@ -103,8 +103,14 @@ export function FunnelStageDistribution({ a, liveState = "idle", lastUpdatedAt, 
           </table>
         </div>
         <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="font-semibold text-foreground">{unavailable ? "—" : total}</span>
-          <span>{unavailable ? "Indisponível" : "negociações no período"}</span>
+          {unavailable ? (
+            <span>Não há dados disponíveis ainda</span>
+          ) : (
+            <>
+              <span className="font-semibold text-foreground">{total}</span>
+              <span>negociações no período</span>
+            </>
+          )}
         </div>
       </CardContent>
     </Card>

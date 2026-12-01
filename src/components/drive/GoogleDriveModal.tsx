@@ -48,6 +48,7 @@ interface GoogleDriveModalProps {
 export function GoogleDriveModal({ open, onOpenChange }: GoogleDriveModalProps) {
   const { toast } = useToast();
   const [files, setFiles] = useState<DriveFile[]>([]);
+  const [snapshotStale, setSnapshotStale] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [search, setSearch] = useState("");
@@ -61,7 +62,9 @@ export function GoogleDriveModal({ open, onOpenChange }: GoogleDriveModalProps) 
       });
       if (error || data?.error) throw error ?? new Error(data.error);
       setFiles(data.files ?? []);
+      setSnapshotStale(false);
     } catch (error) {
+      setSnapshotStale(files.length > 0);
       toast({
         title: "Não foi possível conectar ao Google Drive",
         description: error instanceof Error ? error.message : "Conecte a conta Claude Opus 5 em Integrações.",
@@ -226,6 +229,7 @@ export function GoogleDriveModal({ open, onOpenChange }: GoogleDriveModalProps) 
 
         {/* Conteúdo Principal com Arquivos */}
         <div className="flex-1 overflow-y-auto p-6 growdash-scrollbar bg-[#080c14]">
+          {snapshotStale && files.length > 0 && <p className="mb-4 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-200">Dados podem estar desatualizados.</p>}
           {loading ? (
             <div className="flex flex-col items-center justify-center h-64 text-muted-foreground gap-3">
               <RefreshCw className="h-8 w-8 animate-spin text-primary" />

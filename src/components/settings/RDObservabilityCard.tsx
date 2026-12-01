@@ -118,8 +118,10 @@ export function RDObservabilityCard() {
           </Button>
         </div>
 
-        {isLoading || !data ? (
+        {isLoading ? (
           <p className="text-sm text-muted-foreground">Carregando diagnóstico…</p>
+        ) : !data ? (
+          <p className="text-sm text-muted-foreground">Não há dados disponíveis ainda. Dados podem estar desatualizados.</p>
         ) : (
           <>
             {/* Bloco 1 — Sincronização por funil */}

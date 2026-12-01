@@ -107,7 +107,9 @@ export function RDHealthCheckCard() {
 
         {isLoading ? (
           <p className="text-sm text-muted-foreground">Executando checagens…</p>
-        ) : !data ? null : (
+        ) : !data ? (
+          <p className="text-sm text-muted-foreground">Não há dados disponíveis ainda. Dados podem estar desatualizados.</p>
+        ) : (
           <>
             <div className="space-y-2">
               <AnimatePresence initial={false}>

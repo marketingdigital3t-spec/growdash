@@ -128,7 +128,7 @@ export default function QuadroPage() {
         <div className="flex items-center gap-2">
           <span className={cn("hidden items-center gap-1.5 text-[11px] font-semibold sm:flex", persistenceState === "error" ? "text-destructive" : "text-muted-foreground")} role="status" aria-live="polite">
             {persistenceState === "error" ? <AlertCircle className="h-3.5 w-3.5" /> : persistenceState === "saved" ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : null}
-            {persistenceState === "error" ? "Não foi possível salvar localmente" : persistenceState === "saved" ? "Salvo neste dispositivo" : "Salvando automaticamente…"}
+            {persistenceState === "error" ? "Dados podem estar desatualizados" : persistenceState === "saved" ? "Salvo neste dispositivo" : "Salvando automaticamente…"}
           </span>
           <button type="button" onClick={() => void exportBoard()} className="gd-button inline-flex items-center gap-2" aria-label="Exportar quadro como PNG">
             <Download className="h-4 w-4" />

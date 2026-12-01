@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
 import { isPaidOperationStatus } from "@/lib/expertOperations";
 
-const brl = (cents: number | null | undefined) => cents == null ? "Indisponível" : (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const brl = (cents: number | null | undefined) => cents == null ? "Não há dados disponíveis ainda" : (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void; eventClass: any; sales: any[]; sources: any[]; expertId: string };
 

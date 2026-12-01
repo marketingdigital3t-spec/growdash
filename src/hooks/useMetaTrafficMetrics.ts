@@ -10,7 +10,8 @@ import { parseBusinessDate } from "@/lib/businessDate";
 import { metaMetricContract, type MetaMetricContract } from "@/lib/analyticsContract";
 import { buildAttributionWindowsByAccount } from "@/lib/metaAttributionScope";
 import { findMetaSyncCoverage, findMetaSyncIssue, type MetaSyncCoverageRow } from "@/lib/metaSyncCoverage";
-import { resolveMetaSnapshotDuringRefresh } from "@/lib/metaSnapshot";
+import { resolveMetaSnapshotDuringRefresh, resolvePersistedSnapshot, type PersistedSnapshot } from "@/lib/metaSnapshot";
+import { readLocalCache, writeLocalCache } from "@/lib/localCache";
 import { resolveMetaLoadingState } from "@/lib/metaLoading";
 import { withRequestTimeout } from "@/lib/resilience";
 
@@ -215,13 +216,33 @@ export function useMetaTrafficMetrics(scope: MetaTrafficScope, enabled = true): 
     timezone: scope.timezone || null,
   }), [attributionWindow, effectiveAccountIds, scope.campaignIds, scope.endDate, scope.startDate, scope.timezone]);
   const lastConfirmedSnapshot = useRef<{ scopeKey: string; data: MetaTrafficMetrics } | null>(null);
+  // O snapshot Meta é persistido em disco pelo mesmo motivo do Insights e
+  // das vendas: sem isso, um reload ou uma falha de API deixa o bloco sem
+  // nenhum valor para exibir. O cache é somente display — Supabase e RLS
+  // continuam sendo a autoridade, e o escopo precisa bater exatamente.
+  const snapshotCacheKey = useMemo(
+    () => `growdash:meta-traffic-snapshot:${snapshotScopeKey}`,
+    [snapshotScopeKey],
+  );
+  const persistedSnapshot = useMemo(
+    () => resolvePersistedSnapshot(
+      readLocalCache<PersistedSnapshot<MetaTrafficMetrics>>(snapshotCacheKey),
+      snapshotScopeKey,
+    ),
+    [snapshotCacheKey, snapshotScopeKey],
+  );
   const previousSnapshot = lastConfirmedSnapshot.current;
   const snapshotResolution = resolveMetaSnapshotDuringRefresh({
     current: computedData,
-    previous: previousSnapshot?.scopeKey === snapshotScopeKey ? previousSnapshot.data : undefined,
+    previous: previousSnapshot?.scopeKey === snapshotScopeKey
+      ? previousSnapshot.data
+      : persistedSnapshot,
     isRefreshing: uiIsLoading,
-    sameScope: previousSnapshot?.scopeKey === snapshotScopeKey,
-    previousUsable: Boolean(previousSnapshot?.data.available || previousSnapshot?.data.metricAvailability.spend?.available),
+    sameScope: previousSnapshot?.scopeKey === snapshotScopeKey || Boolean(persistedSnapshot),
+    previousUsable: Boolean(
+      (previousSnapshot?.scopeKey === snapshotScopeKey ? previousSnapshot.data : persistedSnapshot)?.available
+      || (previousSnapshot?.scopeKey === snapshotScopeKey ? previousSnapshot.data : persistedSnapshot)?.metricAvailability.spend?.available,
+    ),
   });
   const data = useMemo(() => snapshotResolution.preserved
     ? { ...snapshotResolution.value, status: "stale" as const }
@@ -229,10 +250,17 @@ export function useMetaTrafficMetrics(scope: MetaTrafficScope, enabled = true): 
   useEffect(() => {
     if (computedData.available || computedData.metricAvailability.spend?.available) {
       lastConfirmedSnapshot.current = { scopeKey: snapshotScopeKey, data: computedData };
+      // Persiste somente o snapshot confirmado e utilizável: um retorno
+      // vazio do provedor não pode apagar o último valor válido.
+      writeLocalCache(snapshotCacheKey, {
+        scopeKey: snapshotScopeKey,
+        savedAt: new Date().toISOString(),
+        value: computedData,
+      });
     } else if (lastConfirmedSnapshot.current?.scopeKey !== snapshotScopeKey) {
       lastConfirmedSnapshot.current = null;
     }
-  }, [computedData, snapshotScopeKey]);
+  }, [computedData, snapshotScopeKey, snapshotCacheKey]);
   const metrics = useMemo(() => metaMetricContract(data), [data]);
   const snapshotPreserved = snapshotResolution.preserved;
   return { data, metrics, isLoading: uiIsLoading && !snapshotPreserved, insightsLoading: (insights.isPending || accounts.isPending) && !snapshotPreserved && !visualTimedOut, actionsLoading: actionsPending && !snapshotPreserved && !actionsTimedOut, isError: Boolean(insights.isError || actions.isError || accounts.isError || breakdowns.isError || syncCoverage.isError), error: insights.error || actions.error || accounts.error || breakdowns.error || syncCoverage.error, refetch: async () => { await insights.refetch(); await actions.refetch(); await accounts.refetch(); await breakdowns.refetch(); await syncCoverage.refetch(); } };

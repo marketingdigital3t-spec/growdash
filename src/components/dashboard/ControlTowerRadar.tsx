@@ -10,6 +10,8 @@ type Props = {
   sales?: ControlTowerSaleInput[];
   isLoading?: boolean;
   isError?: boolean;
+  hasSnapshotData?: boolean;
+  snapshotStale?: boolean;
 };
 
 const statusCopy: Record<ControlTowerStatus, { label: string; className: string; icon: typeof CheckCircle2 }> = {
@@ -31,7 +33,7 @@ function statusIcon(status: ControlTowerStatus) {
   return <Icon className="h-3.5 w-3.5" aria-hidden="true" />;
 }
 
-export function ControlTowerRadar({ accounts, diagnostics, sales = [], isLoading = false, isError = false }: Props) {
+export function ControlTowerRadar({ accounts, diagnostics, sales = [], isLoading = false, isError = false, hasSnapshotData = accounts.length > 0, snapshotStale = false }: Props) {
   const [filter, setFilter] = useState<ControlTowerStatus | "all">("all");
   const model = useMemo(() => buildControlTowerModel(accounts, diagnostics, sales), [accounts, diagnostics, sales]);
   const visibleAccounts = useMemo(() => filter === "all" ? model.accounts : model.accounts.filter((account) => account.status === filter), [filter, model.accounts]);
@@ -40,8 +42,8 @@ export function ControlTowerRadar({ accounts, diagnostics, sales = [], isLoading
     return <section className="relative overflow-hidden rounded-2xl border border-primary/20 bg-card/70 p-5 shadow-[0_24px_80px_-48px_hsl(var(--primary)/.8)]" aria-label="Carregando Radar Growdash"><div className="absolute inset-x-0 top-0 h-px animate-pulse bg-gradient-to-r from-transparent via-primary to-transparent" /><div className="h-4 w-48 animate-pulse rounded bg-muted" /><div className="mt-3 h-8 w-80 max-w-full animate-pulse rounded bg-muted" /><div className="mt-5 grid gap-3 sm:grid-cols-4"><div className="h-20 animate-pulse rounded-xl bg-muted/70 sm:col-span-4" /></div></section>;
   }
 
-  if (isError) {
-    return <section className="rounded-2xl border border-amber-500/30 bg-amber-500/[.04] p-5" aria-label="Falha no Radar Growdash"><div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-500/10 text-amber-500"><CircleAlert className="h-5 w-5" /></span><div><h2 className="font-black">Radar Growdash em verificação</h2><p className="mt-1 text-xs leading-relaxed text-muted-foreground">Não foi possível atualizar os diagnósticos agora. O restante do dashboard continua disponível e nenhuma decisão automática foi tomada.</p><Link to="/saude-dos-dados" className="mt-3 inline-flex items-center gap-1 text-xs font-black text-primary hover:underline">Abrir Saúde dos dados <ArrowRight className="h-3.5 w-3.5" /></Link></div></div></section>;
+  if (isError && !hasSnapshotData) {
+    return <section className="rounded-2xl border border-dashed border-primary/30 bg-primary/[.035] p-6" aria-label="Radar Growdash sem dados"><div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Radar className="h-5 w-5" /></span><div><h2 className="font-black">Radar Growdash</h2><p className="mt-1 text-xs leading-relaxed text-muted-foreground">Não há dados disponíveis ainda.</p><Link to="/integracoes" className="mt-3 inline-flex items-center gap-1 text-xs font-black text-primary hover:underline">Conectar integração <ArrowRight className="h-3.5 w-3.5" /></Link></div></div></section>;
   }
 
   if (!model.accounts.length) {
@@ -50,6 +52,7 @@ export function ControlTowerRadar({ accounts, diagnostics, sales = [], isLoading
 
   return <section className="relative overflow-hidden rounded-2xl border border-primary/25 bg-card/75 p-4 shadow-[0_24px_80px_-46px_hsl(var(--primary)/.9)] backdrop-blur-xl sm:p-5" aria-label="Radar Growdash">
     <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary to-transparent" />
+    {isError || snapshotStale ? <p role="status" className="mb-3 text-[10px] text-amber-600">Dados podem estar desatualizados; o último snapshot salvo continua visível.</p> : null}
     <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
       <div className="flex min-w-0 items-start gap-3"><span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-primary/30 bg-primary/10 text-primary shadow-[0_0_30px_hsl(var(--primary)/.22)]"><Radar className="h-5 w-5" /></span><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="text-[10px] font-black uppercase tracking-[.2em] text-primary">Torre de controle</p><span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[9px] font-black text-emerald-500"><Signal className="h-3 w-3" /> Monitoramento ativo</span></div><h2 className="mt-1 text-lg font-black tracking-tight sm:text-xl">Radar Growdash <span className="text-muted-foreground">— todos os voos monitorados</span></h2><p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">Veja primeiro o que exige ação, o impacto financeiro e o próximo procedimento. O radar respeita as contas liberadas para este workspace.</p></div></div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:min-w-[430px]">

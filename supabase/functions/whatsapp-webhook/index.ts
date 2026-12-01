@@ -159,7 +159,7 @@ Deno.serve(async (req) => {
         const matching = matchingWorkflowAutomations(automations || [], { type: "whatsapp_message", id: String(message.id || ""), text: text || "", whatsapp_number_id: String(number.id), phone_number_id: String(phoneNumberId) });
         if (matching.length && internalSecret.length < 24) {
           await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: "AUTOMATION_INTERNAL_SECRET não configurado", processed_at: null }).eq("provider", "official_meta").eq("external_event_id", externalId);
-          return json(pendingSyncResponse(conversation.id, { id: message.id, type: message.type || "text", body: text, direction: "inbound", sent_at: messageDate }, results), 503);
+          return json(pendingSyncResponse(conversation.id, { id: message.id, type: message.type || "text", body: text, direction: "inbound", sent_at: messageDate }, results, { retryable: true }), 503);
         }
         for (const automation of matching) {
           try {
@@ -172,7 +172,7 @@ Deno.serve(async (req) => {
             results.push({ automation_id: automation.id, event_id: message.id, status: data?.status || "processed", detail: data?.error || null });
           } catch {
             await admin.from("whatsapp_webhook_events").update({ status: "failed", error_message: "Timeout ou falha retryable ao executar automação", processed_at: null }).eq("provider", "official_meta").eq("external_event_id", externalId);
-            return json(pendingSyncResponse(conversation.id, { id: message.id, type: message.type || "text", body: text, direction: "inbound", sent_at: messageDate }, results), 503);
+            return json(pendingSyncResponse(conversation.id, { id: message.id, type: message.type || "text", body: text, direction: "inbound", sent_at: messageDate }, results, { retryable: true }), 503);
           }
         }
         const { error: processedEventError } = await admin.from("whatsapp_webhook_events").update({ status: "processed", error_message: null, processed_at: new Date().toISOString() }).eq("provider", "official_meta").eq("external_event_id", externalId);

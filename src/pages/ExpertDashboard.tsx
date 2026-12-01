@@ -66,7 +66,7 @@ export function getExpertAccountScopeAvailability(input: {
   isPlaceholderData: boolean;
 }): MetricAvailability {
   const hasRows = (input.data?.length || 0) > 0;
-  const reason = "Não foi possível consultar as contas autorizadas para este recorte.";
+  const reason = "Dados das contas autorizadas ainda não foram confirmados para este recorte.";
 
   // An empty placeholder is only a cache seed. It is not evidence that the
   // workspace has no connected accounts, so dependent metrics must remain in
@@ -220,7 +220,7 @@ export default function ExpertDashboard() {
     [permittedSales, scopedRevenueDeals],
   );
   const revenueUnavailableReason = revenueDealsQuery.isError && !revenueDealsQuery.dataUpdatedAt
-    ? "Não foi possível consultar o RD Station neste momento."
+    ? "Os dados do RD Station ainda não foram confirmados neste momento."
     : null;
   const expertLeadActions = useMemo(() => actionData?.metaLeadActions || { forms: 0, site: 0, conversations: 0, total: 0 }, [actionData?.metaLeadActions]);
   const expertMetrics = useMemo(
@@ -247,7 +247,7 @@ export default function ExpertDashboard() {
     isError: salesQuery.isError || revenueDealsQuery.isError,
     dependencyPending: accountScopePending,
     dependencyError: accountScopeError,
-    reason: "Não foi possível consultar o faturamento confirmado no RD Station.",
+    reason: "O faturamento confirmado no RD Station ainda não está disponível para este recorte.",
   }), [accountScopeError, accountScopePending, loadingAccounts, revenueDealsQuery.data, revenueDealsQuery.isError, revenueDealsQuery.isFetching, revenueDealsQuery.isLoading, salesQuery.data, salesQuery.isError, salesQuery.isFetching, salesQuery.isLoading]);
   const insightAvailability = queryMetricAvailability({
     hasSnapshot: insightsQuery.data !== undefined,
@@ -257,7 +257,7 @@ export default function ExpertDashboard() {
     isError: insightsQuery.isError,
     dependencyPending: accountScopePending,
     dependencyError: accountScopeError,
-    reason: "Não foi possível consultar os insights Meta para este recorte.",
+    reason: "Os insights Meta ainda não estão disponíveis para este recorte.",
   });
   const leadAvailability = queryMetricAvailability({
     // When there are no ads, the action query is intentionally disabled. Its

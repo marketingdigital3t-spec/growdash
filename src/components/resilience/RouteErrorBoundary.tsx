@@ -57,7 +57,7 @@ export class RouteErrorBoundary extends Component<Props, State> {
     return <section className="gd-panel grid min-h-[52vh] place-items-center p-6 text-center" role="alert" aria-live="assertive">
       <div className="max-w-md">
         <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-destructive/25 bg-destructive/10 text-destructive"><AlertTriangle className="h-5 w-5" /></span>
-        <h1 className="mt-4 text-lg font-black">{this.state.retryBlocked ? "Este módulo continua indisponível" : "Não foi possível carregar este módulo"}</h1>
+        <h1 className="mt-4 text-lg font-black">{this.state.retryBlocked ? "Este módulo precisa ser reiniciado" : "O módulo encontrou um erro"}</h1>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">{this.state.retryBlocked ? "As tentativas foram interrompidas para impedir um loop. Escolha outra tela ou volte ao início." : refreshRequired ? "Uma atualização substituiu os arquivos desta tela. Atualize uma única vez para abrir a versão atual." : "A navegação e seus dados continuam seguros. Tente este módulo novamente."}</p>
         <div className="mt-5 flex flex-wrap justify-center gap-2">
           {!this.state.retryBlocked && <button type="button" onClick={this.retry} className="gd-button"><RefreshCw className="h-4 w-4" /> Tentar módulo</button>}

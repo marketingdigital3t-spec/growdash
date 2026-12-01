@@ -151,7 +151,7 @@ function CrmMetricCard({ source, label, value, description, icon, tone, availabi
         </div>
         <span className={cn("gd-metric-icon grid h-9 w-9 shrink-0 place-items-center rounded-xl", toneClass)}>{icon}</span>
       </div>
-      <p className={cn("mt-2 min-h-9 overflow-hidden text-ellipsis whitespace-nowrap text-[clamp(1.35rem,2.25vw,1.9rem)] font-black tracking-tight", toneClass, availability && !["fresh", "stale", "partial", "empty_confirmed"].includes(availability.state) && "text-muted-foreground")} title={availability?.reason || value}>{availability?.state === "loading" ? "Carregando…" : availability && !["fresh", "stale", "partial", "empty_confirmed"].includes(availability.state) ? "Indisponível" : value}</p>
+      <p className={cn("mt-2 min-h-9 overflow-hidden text-ellipsis whitespace-nowrap text-[clamp(1.35rem,2.25vw,1.9rem)] font-black tracking-tight", toneClass, availability && !["fresh", "stale", "partial", "empty_confirmed"].includes(availability.state) && "text-muted-foreground")} title={availability?.reason || value}>{availability?.state === "loading" ? "Não há dados disponíveis ainda" : availability && !["fresh", "stale", "partial", "empty_confirmed"].includes(availability.state) ? "Não há dados disponíveis ainda" : value}</p>
       <p className="mt-auto line-clamp-2 min-h-8 pt-1 text-xs font-medium leading-4 text-muted-foreground">{description}</p>
     </article>
   );
@@ -206,7 +206,7 @@ export default function CrmPage() {
   // RD remains its own source; global account selection scopes it only through
   // the explicit RD-connection-to-Meta-account mapping in GlobalFiltersContext.
   const { data: funnelData = [], isLoading: loadingFunnels, isPlaceholderData: isPreviousFunnelScope, isError: funnelsError, error: funnelsQueryError, refetch: refetchFunnels } = useRDFunnels(undefined, canReadCrm && (availableAccounts.length > 0 || !adAccountIds.length));
-  const isTemporaryBackendError = (error: unknown) => error instanceof Error && /Tempo de carregamento excedido|PGRST002|schema cache|503|indisponível/i.test(error.message);
+  const isTemporaryBackendError = (error: unknown) => error instanceof Error && /Tempo de carregamento excedido|PGRST002|schema cache|503|sem dados/i.test(error.message);
   const backendUnavailable = isTemporaryBackendError(funnelsQueryError);
   const availableFunnels = useMemo(
     () => funnelData.filter((funnel) => funnel.is_active && !!funnel.rd_funnel_id),
@@ -352,7 +352,7 @@ export default function CrmPage() {
       ? dealsQueryError.message
       : salesQueryError instanceof Error
         ? salesQueryError.message
-        : "Não foi possível consultar o RD Station.";
+        : "Dados podem estar desatualizados.";
   const rdSnapshotConfirmed = (dealsUpdatedAt || 0) > 0;
   const crmAvailability: MetricAvailability = buildCrmMetricAvailability({
     loading: isLoadingSelectedScopeForUi || loadingRDIntegration,
@@ -366,7 +366,7 @@ export default function CrmPage() {
     failed: firstPartyLeadsError,
     hasSnapshot: (firstPartyLeadsUpdatedAt || 0) > 0,
     hasRows: firstPartyLeadsInPeriod.length > 0,
-    reason: firstPartyLeadsQueryError instanceof Error ? firstPartyLeadsQueryError.message : "Não foi possível confirmar os leads recebidos pelo webhook.",
+    reason: firstPartyLeadsQueryError instanceof Error ? firstPartyLeadsQueryError.message : "Dados podem estar desatualizados.",
     noSnapshotReason: "Aguardando a primeira leitura confirmada dos leads recebidos pelo webhook.",
   });
   const funnels = useMemo(() => isChangingAccountScope ? [] : funnelData, [funnelData, isChangingAccountScope]);
@@ -1218,17 +1218,17 @@ export default function CrmPage() {
         <section role="status" className="gd-panel mt-4 grid min-h-48 place-items-center p-6 text-center">
           <div className="max-w-lg"><Clock3 className="mx-auto h-9 w-9 text-amber-500" /><h2 className="mt-4 font-black">Sincronização RD aguardando</h2><p className="mt-2 text-sm text-muted-foreground">A consulta do CRM está demorando mais que o limite visual. A Growdash manteve a tela utilizável e continuará a atualização em segundo plano.</p><Button className="mt-4" variant="outline" onClick={() => void refetchDeals()}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button></div>
         </section>
-      ) : funnelsError && !backendUnavailable ? (
-        <section role="alert" className="gd-panel mt-4 grid min-h-48 place-items-center p-6 text-center">
-          <div className="max-w-md"><UsersRound className="mx-auto h-9 w-9 text-destructive" /><h2 className="mt-4 font-black">Não foi possível carregar os funis RD</h2><p className="mt-2 text-sm text-muted-foreground">{funnelsQueryError instanceof Error ? funnelsQueryError.message : "A consulta dos funis falhou. Verifique a conexão RD e tente novamente."}</p><Button className="mt-4" variant="outline" onClick={() => void refetchFunnels()}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button></div>
-        </section>
-      ) : backendUnavailable ? (
+      ) : funnelsError && !backendUnavailable && !funnelData.length ? (
         <section role="status" className="gd-panel mt-4 grid min-h-48 place-items-center p-6 text-center">
-          <div className="max-w-lg"><Clock3 className="mx-auto h-9 w-9 text-amber-500" /><h2 className="mt-4 font-black">Sincronização RD aguardando</h2><p className="mt-2 text-sm text-muted-foreground">O serviço de dados está temporariamente indisponível. A Growdash manteve o shell utilizável e tentará novamente quando a conexão voltar.</p><Button className="mt-4" variant="outline" onClick={() => void refetchFunnels()}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button></div>
+          <div className="max-w-md"><UsersRound className="mx-auto h-9 w-9 text-primary" /><h2 className="mt-4 font-black">Não há dados disponíveis ainda</h2><p className="mt-2 text-sm text-muted-foreground">Dados podem estar desatualizados. Tente atualizar quando a conexão voltar.</p><Button className="mt-4" variant="outline" onClick={() => void refetchFunnels()}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button></div>
         </section>
-      ) : isLoadingSelectedScopeForUi ? <CRMLoading /> : dealsError ? (
+      ) : backendUnavailable && !funnelData.length ? (
+        <section role="status" className="gd-panel mt-4 grid min-h-48 place-items-center p-6 text-center">
+          <div className="max-w-lg"><Clock3 className="mx-auto h-9 w-9 text-amber-500" /><h2 className="mt-4 font-black">Não há dados disponíveis ainda</h2><p className="mt-2 text-sm text-muted-foreground">Dados podem estar desatualizados. A Growdash continuará a atualização em segundo plano.</p><Button className="mt-4" variant="outline" onClick={() => void refetchFunnels()}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button></div>
+        </section>
+      ) : isLoadingSelectedScopeForUi ? <CRMLoading /> : dealsError && !dealData.length ? (
         <section className="gd-panel mt-4 grid min-h-64 place-items-center p-6 text-center">
-          <div className="max-w-md"><UsersRound className="mx-auto h-9 w-9 text-destructive" /><h2 className="mt-4 font-black">Não foi possível carregar as negociações</h2><p className="mt-2 text-sm text-muted-foreground">{dealsQueryError instanceof Error ? dealsQueryError.message : "A consulta do CRM falhou. Verifique seu acesso ao funil e tente novamente."}</p><Button className="mt-4" variant="outline" onClick={() => void refetchDeals()}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button></div>
+          <div className="max-w-md"><UsersRound className="mx-auto h-9 w-9 text-primary" /><h2 className="mt-4 font-black">Não há dados disponíveis ainda</h2><p className="mt-2 text-sm text-muted-foreground">Dados podem estar desatualizados. Tente atualizar quando a conexão voltar.</p><Button className="mt-4" variant="outline" onClick={() => void refetchDeals()}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button></div>
         </section>
       ) : view === "ai" ? (
         <CrmAIWorkspace deals={deals} sales={scopedSales} accountId={accountFilter} />

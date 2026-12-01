@@ -338,7 +338,7 @@ function RDConnectionFunnelsBlock({
         <Button size="sm" onClick={() => setOpenLink(true)}><Plus className="h-3.5 w-3.5 mr-1" /> Adicionar funil</Button>
       </div>
     </div>
-    {error && <p className="text-xs text-destructive">Não foi possível consultar os funis desta conexão RD.</p>}
+    {error && <p className="text-xs text-destructive">Dados podem estar desatualizados. Os funis já salvos continuam disponíveis.</p>}
     <AnimatePresence mode="popLayout">{funnels.map((funnel) => <FunnelRow key={funnel.id} funnel={funnel} adAccounts={adAccounts} activationBlocked={!!funnel.rd_funnel_id && activePipelineIds.has(funnel.rd_funnel_id) && !funnel.is_active} />)}</AnimatePresence>
     {!funnels.length && !isLoading && <p className="text-sm text-muted-foreground">Nenhum funil carregado. Use “Carregar todos os funis”.</p>}
     <LinkFunnelDialog rdConnectionId={connectionId} open={openLink} onOpenChange={setOpenLink} />

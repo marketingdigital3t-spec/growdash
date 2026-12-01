@@ -59,7 +59,7 @@ export function resolveRDPeriodDeals(
 
 export function rdPeriodCountLabel(count: number, loading: boolean, unavailable: boolean) {
   if (loading) return "Sincronizando";
-  if (unavailable) return "Indisponível";
+  if (unavailable) return "Não há dados disponíveis ainda";
   // Este conjunto combina negócios criados no período com vendas fechadas no
   // período, inclusive quando o lead foi criado antes da janela. Não chamar o
   // total de “cadastros” evita apresentar uma contagem diferente do KPI de
@@ -656,7 +656,7 @@ export function FunnelAudienceProfile({
       <CardContent className="space-y-4">
         <div className="rounded-lg border border-primary/20 bg-primary/[0.035] px-3 py-2 text-[11px] text-muted-foreground">
           Meta no período:{" "}
-          <b className="text-foreground">{hasMetaLeadTotal ? `${metaTotal.toLocaleString("pt-BR")} aquisições` : "Indisponível"}</b> · RD no
+          <b className="text-foreground">{hasMetaLeadTotal ? `${metaTotal.toLocaleString("pt-BR")} aquisições` : "Não há dados disponíveis ainda"}</b> · RD no
           período:{" "}
           <b className="text-foreground">
             {rdPeriodCountLabel(comparableDeals.length, periodDealsLoading, periodDealsUnavailable)}
@@ -676,7 +676,7 @@ export function FunnelAudienceProfile({
           .<br />
           Reconciliação de formulário:{" "}
           {metaLeadQuery.isLoading ? "Sincronizando identificadores Meta…" : metaLeadQuery.isError
-            ? "Indisponível: falha ao consultar identificadores de Lead Ads."
+            ? "Não há dados disponíveis ainda"
             : hasMetaLeadIdentities
               ? <><b className="text-foreground">{reconciliation.matched.length.toLocaleString("pt-BR")} RD vinculados</b>{" "}de{" "}{reconciliation.matched.length + reconciliation.unmatchedMetaLeads.length}{" "}leads de formulário Meta Lead Ads identificáveis;{" "}<b className="text-foreground">{reconciliation.unmatchedDeals.length.toLocaleString("pt-BR")} RD sem vínculo</b>.</>
               : "Sem identificadores individuais Meta sincronizados; não é possível afirmar quantos negócios RD estão sem vínculo."}{" "}

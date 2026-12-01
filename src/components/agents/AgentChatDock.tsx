@@ -75,7 +75,7 @@ export function AgentChatDock() {
     } });
     if (response.data?.conversationId) setConversationId(response.data.conversationId);
     if (response.data?.message) setMessages((current) => [...current, response.data.message]);
-    else setMessages((current) => [...current, { id: crypto.randomUUID(), role: "system", content: response.error?.message || "Não foi possível responder agora." }]);
+    else setMessages((current) => [...current, { id: crypto.randomUUID(), role: "system", content: response.error?.message || "Não há dados disponíveis ainda" }]);
     setSending(false);
   };
 

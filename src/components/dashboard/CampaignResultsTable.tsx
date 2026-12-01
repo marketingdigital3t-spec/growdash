@@ -320,10 +320,16 @@ export function CampaignResultsTable() {
     setExpandedAdsets((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   };
 
-  if (actionQuery.isLoading) return <section role="status" className="rounded-xl border border-border/60 bg-card/60 p-4 text-sm text-muted-foreground">Sincronizando resultados canônicos de leads da Meta…</section>;
-  if (actionQuery.isError) return <section role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-amber-700 dark:text-amber-300">Não foi possível confirmar as ações de leads da Meta para este recorte. Os resultados não serão substituídos pela coluna legada de leads. {actionQuery.error instanceof Error ? actionQuery.error.message : ""}</section>;
+  const canonicalSnapshotStale = actionQuery.isError;
 
   return (
+    <>
+      {canonicalSnapshotStale && (
+        <div role="status" className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          Dados podem estar desatualizados; o último snapshot salvo continua visível.
+        </div>
+      )}
+      <div>
     <div className="min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
@@ -556,7 +562,8 @@ export function CampaignResultsTable() {
         campaignName={openCampaignLeads?.name ?? ""}
         deals={openCampaignLeads?.deals ?? []}
       />
-    </div>
+      </div>
+      </>
   );
 }
 
