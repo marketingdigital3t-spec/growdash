@@ -1,5 +1,10 @@
 # Execution Log — Auditoria End-to-End Growdash Backend
 
+> **Inteligência consolidada de todas as 20 sessões de subagente: ver
+> [`audit/09-inteligencia-consolidada.md`](09-inteligencia-consolidada.md).**
+> As sessões individuais foram arquivadas; aquele documento é a continuidade
+> oficial delas.
+
 Data de início: 2026-11-05 (auditoria inicial)
 Data da rodada atual: 2026-11-29 (auditoria de linha por linha com 14 subagentes paralelos, Run ID `wf_08a91f05-92c`)
 Auditor: Claude Opus 5 (Engenheiro Principal)
