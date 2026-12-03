@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 
 const pageSource = readFileSync(
@@ -21,6 +21,32 @@ describe("contrato de remoção do item 11 do funil", () => {
   it("não importa nem renderiza FunnelOpportunityProfile na página", () => {
     expect(pageSource).not.toMatch(opportunityProfileImport);
     expect(pageSource).not.toContain("<FunnelOpportunityProfile");
+  });
+
+  it("o componente do item 11 saiu do projeto", () => {
+    // O item 11 nunca foi renderizado pela página. Sem consumidor, o arquivo
+    // era só peso morto com numeração conflitante.
+    expect(
+      existsSync(
+        resolve(process.cwd(), "src/components/funnel-analysis/FunnelOpportunityProfile.tsx"),
+      ),
+    ).toBe(false);
+  });
+
+  it("os gráficos de dia e hora, também órfãos, saíram do projeto", () => {
+    // Ambos carregavam numeração que colidia com os itens reais da aba:
+    // "9. Dias que mais convertem" e "10. Melhor período do dia" duplicavam
+    // o Insights e as Vendas por campanha.
+    expect(
+      existsSync(
+        resolve(process.cwd(), "src/components/funnel-analysis/FunnelWeekdayChart.tsx"),
+      ),
+    ).toBe(false);
+    expect(
+      existsSync(
+        resolve(process.cwd(), "src/components/funnel-analysis/FunnelHourChart.tsx"),
+      ),
+    ).toBe(false);
   });
 
   it("mantém calor no item 5 e vendas no item 6", () => {
