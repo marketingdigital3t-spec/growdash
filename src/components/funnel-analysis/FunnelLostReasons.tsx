@@ -24,7 +24,7 @@ export function FunnelLostReasons({ a }: { a: FunnelAnalytics }) {
   return (
     <Card className="gd-analysis-card bg-card/60 border-border/40">
       <CardHeader>
-        <CardTitle className="text-base">6. Motivos de perda</CardTitle>
+        <CardTitle className="text-base">7. Motivos de perda</CardTitle>
       </CardHeader>
       <CardContent className="space-y-5">
         <section>

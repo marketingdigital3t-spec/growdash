@@ -11,8 +11,9 @@ describe("FunnelStageDistribution — contrato de ausência de dados", () => {
     expect(source).not.toMatch(/\bIndisponível\b/);
   });
 
-  it("usa a mensagem padrão quando não há snapshot", () => {
-    expect(source).toContain("Não há dados disponíveis ainda");
-    expect(source).toMatch(/unavailable\s*\?\s*\(/);
+  it("usa travessão quando não há snapshot", () => {
+    expect(source).toContain("{unavailable ? (");
+    expect(source).toContain("<span>—</span>");
+    expect(source).not.toContain("Não há dados disponíveis ainda");
   });
 });

@@ -7717,16 +7717,20 @@ html:not(.dark) .growdash-sidebar-tooltip {
 .gd-funnel-analysis .gd-analysis-card > :last-child {
   flex: 0 1 auto;
 }
+/* Grade da análise de funis: os blocos lado a lado dividem a MESMA altura.
+   `align-items: start` + `height: auto` deixavam o bloco mais curto com um
+   vão vazio embaixo. O container estica, o card preenche a coluna e o
+   conteúdo distribui dentro dele — nada de buraco entre as colunas. */
 .gd-funnel-analysis .gd-aligned-grid {
-  align-items: start;
+  align-items: stretch;
   gap: var(--gd-space-card);
 }
 .gd-funnel-analysis .gd-aligned-grid > * {
-  align-self: start;
-  height: auto !important;
+  align-self: stretch;
+  height: 100%;
 }
 .gd-funnel-analysis .gd-aligned-grid .gd-analysis-card {
-  height: auto !important;
+  height: 100%;
 }
 
 /* The RD funnel is read as one carved volume, not as a stack of chrome
@@ -10371,18 +10375,6 @@ body,
    broad legacy theme rule was painting those controls white in dark mode
    while their labels stayed light, producing the unreadable bars seen in the
    traffic reports. Keep this surface on the same content color contract. */
-.brand-shell [data-audience-profile] :is(section, button) {
-  background-color: hsl(var(--gd-content-elevated)) !important;
-  color: hsl(var(--gd-content-text)) !important;
-}
-.brand-shell [data-audience-profile] button:hover,
-.brand-shell [data-audience-profile] button:focus-visible {
-  background-color: hsl(var(--gd-content-hover)) !important;
-}
-.brand-shell [data-audience-profile] :is(.text-muted-foreground, [class*="text-white/"]) {
-  color: hsl(var(--gd-content-muted)) !important;
-}
-
 .brand-shell :is(.gd-panel, .dashboard-glass-card, .gd-metric-card)
   :is(input, select, textarea) {
   background: hsl(var(--gd-content-elevated)) !important;
@@ -15726,55 +15718,7 @@ html.dark body .brand-shell .growdash-main .commercial-ranking-shell .commercial
   color: #fff !important;
 }
 
-/* Funnel analysis semantic controls. The generic action skin above is limited
-   to explicit action primitives; these rules make the audience accordions and
-   funnel filters resilient to any legacy cascade that targets buttons. */
-.brand-shell .gd-audience-accordion {
-  border-color: var(--gd-content-border) !important;
-  background: var(--gd-content-surface) !important;
-  background-image: none !important;
-  color: var(--gd-content-text) !important;
-  box-shadow: none !important;
-}
-.brand-shell .gd-audience-accordion > button {
-  border: 0 !important;
-  background: transparent !important;
-  background-image: none !important;
-  color: var(--gd-content-text) !important;
-  box-shadow: none !important;
-}
-.brand-shell .gd-audience-accordion > button:hover,
-.brand-shell .gd-audience-accordion > button:focus-visible {
-  background: color-mix(in srgb, var(--gd-accent) 8%, var(--gd-content-surface)) !important;
-  color: var(--gd-content-text) !important;
-}
-.brand-shell .gd-audience-accordion > button :is(h3, span, p, svg) {
-  color: inherit;
-}
-.brand-shell .gd-audience-accordion > button .text-muted-foreground {
-  color: var(--gd-content-muted) !important;
-}
-html.dark .brand-shell .gd-audience-accordion {
-  background: #171a1c !important;
-  color: #f4f7f5 !important;
-}
-html.dark .brand-shell .gd-audience-accordion > button {
-  color: #f4f7f5 !important;
-}
-html.dark .brand-shell .gd-audience-accordion > button .text-muted-foreground {
-  color: #9aa8a1 !important;
-}
-html:not(.dark) .brand-shell .gd-audience-accordion {
-  background: #ffffff !important;
-  color: #17231d !important;
-}
-html:not(.dark) .brand-shell .gd-audience-accordion > button {
-  color: #17231d !important;
-}
-html:not(.dark) .brand-shell .gd-audience-accordion > button .text-muted-foreground {
-  color: #5d6c63 !important;
-}
-
+/* Funnel analysis controls remain resilient to legacy button cascades. */
 .brand-shell .gd-funnel-analysis .gd-funnel-filter-strip :is(.gd-filter-control, .gd-filter-account) {
   border-color: var(--gd-content-border) !important;
   background: var(--gd-content-panel) !important;

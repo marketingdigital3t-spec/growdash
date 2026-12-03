@@ -17,7 +17,7 @@ export function isMetricAvailable(availability: MetricAvailability | null | unde
  * Formata o valor de uma métrica respeitando a disponibilidade.
  *
  * Nenhum bloco pode exibir "Indisponível" nem ficar em carregamento
- * eterno: sem snapshot, o texto é "Não há dados disponíveis ainda"; durante
+ * eterno: sem snapshot, o texto é "—"; durante
  * a revalidação de um snapshot existente, o valor continua sendo exibido.
  */
 export function displayMetricValue<T>(
@@ -25,7 +25,7 @@ export function displayMetricValue<T>(
   availability: MetricAvailability | null | undefined,
   formatter: (value: number) => T,
 ): T | string {
-  if (availability?.state === "loading") return "Não há dados disponíveis ainda";
-  if (!isMetricAvailable(availability)) return "Não há dados disponíveis ainda";
+  if (availability?.state === "loading") return "—";
+  if (!isMetricAvailable(availability)) return "—";
   return formatter(value);
 }

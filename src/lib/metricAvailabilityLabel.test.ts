@@ -9,7 +9,7 @@ describe("metricAvailabilityLabel", () => {
   it("loading → carregando, não disponível", () => {
     const r: MetricAvailabilityLabelResult = metricAvailabilityLabel({ state: "loading" });
     expect(r.status).toBe("carregando");
-    expect(r.label).toBe("Não há dados disponíveis ainda");
+    expect(r.label).toBe("—");
     expect(r.isAvailable).toBe(false);
   });
 
@@ -23,7 +23,7 @@ describe("metricAvailabilityLabel", () => {
   it("unavailable → sem_dados, nunca 'Indisponível'", () => {
     const r = metricAvailabilityLabel({ state: "unavailable", reason: "RD indisponível" });
     expect(r.status).toBe("sem_dados");
-    expect(r.label).toBe("Não há dados disponíveis ainda");
+    expect(r.label).toBe("—");
     expect(r.isAvailable).toBe(false);
     expect(r.label).not.toContain("Indisponível");
   });
@@ -44,7 +44,7 @@ describe("metricAvailabilityLabel", () => {
   });
 
   it("value label helper retorna apenas o texto", () => {
-    expect(metricAvailabilityValueLabel({ state: "loading" })).toBe("Não há dados disponíveis ainda");
+    expect(metricAvailabilityValueLabel({ state: "loading" }, { pending: true })).toBe("—");
     expect(metricAvailabilityValueLabel({ state: "fresh" })).toBe("");
   });
 });

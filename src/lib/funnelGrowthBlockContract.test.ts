@@ -15,9 +15,10 @@ describe("contrato do bloco de growth do funil", () => {
     expect(source).toContain("leads por venda");
   });
 
-  it("mostra ausência de dados e alerta quando snapshot Meta não existe", () => {
-    expect(source).toContain("Não há dados disponíveis ainda");
-    expect(source).toContain("Meta não foi confirmada");
+  it("mostra travessão e alerta quando snapshot Meta não existe", () => {
+    expect(source).toContain('"—"');
+    expect(source).toContain("Sem snapshot de leads da Meta");
+    expect(source).not.toContain("Não há dados disponíveis ainda");
   });
 
   it("remove o caveat que substituía Meta pelo RD", () => {

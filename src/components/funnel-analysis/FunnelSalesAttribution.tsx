@@ -168,7 +168,7 @@ export function FunnelSalesAttribution({ sales, insights = [], deals = [] }: { s
     <Card className="gd-analysis-card min-w-0 bg-card/60 border-border/40">
       <CardHeader className="flex flex-col items-stretch gap-3 space-y-0">
         <div>
-          <CardTitle className="flex items-center gap-2 text-base"><Target className="h-4 w-4 text-primary" />10. Vendas e oportunidades por campanha</CardTitle>
+          <CardTitle className="flex items-center gap-2 text-base"><Target className="h-4 w-4 text-primary" />6. Vendas e oportunidades por campanha</CardTitle>
           <p className="mt-1 text-xs text-muted-foreground">Cruza vendas confirmadas e negócios atualmente na etapa Oportunidade do RD com a hierarquia real da Meta.</p>
         </div>
         <Badge variant="outline" className="shrink-0 tabular-nums">Rastreamento {trackingScore.toFixed(0)}% · {attributedSales.toLocaleString("pt-BR")}/{totalSales.toLocaleString("pt-BR")}</Badge>

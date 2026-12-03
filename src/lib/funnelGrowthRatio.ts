@@ -71,7 +71,7 @@ export function computeLeadsPerSale(input: LeadsPerSaleInput): LeadsPerSaleResul
     : null;
 
   const label = !metaLeadsAvailable
-    ? "Nao ha dados disponiveis ainda: leads da Meta nao disponiveis"
+    ? "—"
     : leadsPerSale === null
       ? "—"
       : `1 venda a cada ${leadsPerSale.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} leads`;

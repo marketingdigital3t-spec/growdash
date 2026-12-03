@@ -15,10 +15,10 @@ import { FunnelStageConversion } from "@/components/funnel-analysis/FunnelStageC
 import { FunnelOrbitalInteractive } from "@/components/funnel-analysis/FunnelOrbitalInteractive";
 import { FunnelLeadsEvolution } from "@/components/funnel-analysis/FunnelLeadsEvolution";
 import { FunnelBottlenecks } from "@/components/funnel-analysis/FunnelBottlenecks";
-import { FunnelSourceTable } from "@/components/funnel-analysis/FunnelSourceTable";
 import { FunnelLostReasons } from "@/components/funnel-analysis/FunnelLostReasons";
 import { FunnelStateMap } from "@/components/funnel-analysis/FunnelStateMap";
 import { FunnelConversionHeatmap } from "@/components/funnel-analysis/FunnelConversionHeatmap";
+import { FunnelAutoInsights } from "@/components/funnel-analysis/FunnelAutoInsights";
 import { FunnelSalesAttribution } from "@/components/funnel-analysis/FunnelSalesAttribution";
 import { RefreshCw, Filter, CheckCircle2, AlertTriangle, XCircle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -46,11 +46,10 @@ import { buildAttributionWindowsByAccount } from "@/lib/metaAttributionScope";
 import { CampaignResultsTable } from "@/components/dashboard/CampaignResultsTable";
 import { CampaignMultiSelect } from "@/components/dashboard/CampaignMultiSelect";
 import { AskAICard } from "@/components/dashboard/AskAICard";
-import { FunnelAudienceProfile } from "@/components/funnel-analysis/FunnelAudienceProfile";
 import { analyticsScopeFingerprint, type AnalyticsScope } from "@/lib/analyticsScope";
 import { filterRDPeriodDeals, mergeRDPeriodDeals } from "@/lib/rdPeriodScope";
 import { buildFunnelCampaignOptions, splitFunnelCampaignSelection } from "@/lib/funnelCampaignOptions";
-import { buildFunnelMetricAvailability, hasRenderableFunnelStages } from "@/lib/funnelMetricAvailability";
+import { hasRenderableFunnelStages } from "@/lib/funnelMetricAvailability";
 import { FunnelSyncStatusBadge } from "@/components/funnel-analysis/FunnelSyncStatusBadge";
 
 const blockHelp = {
@@ -59,7 +58,6 @@ const blockHelp = {
   conversion: ["Taxa de avanço entre etapas", "Usa movimentações reais do RD quando disponíveis e sinaliza quando a taxa é estimada pela etapa atual."],
   evolution: ["Evolução do funil", "Exibe a variação diária de leads, oportunidades e vendas no período selecionado."],
   bottlenecks: ["Gargalos do funil", "Mostra somente negócios atualmente parados por faixa de tempo. Não infere perdas entre etapas sem o histórico de movimentações do RD."],
-  sources: ["Origem dos leads", "Compara volume, vendas, conversão e receita por origem para revelar os canais de maior qualidade."],
   losses: ["Motivos de perda", "Agrupa os motivos registrados no RD para mostrar por que as negociações não avançaram."],
   insights: ["Insights automáticos", "Transforma padrões do funil em observações acionáveis sobre origem, gargalos, região e tempo parado."],
   states: ["Mapa por estado", "Distribui leads e conversões geograficamente para identificar regiões com maior volume e eficiência."],
@@ -497,39 +495,6 @@ export default function FunnelAnalysis() {
     // consulta de Insights pelos IDs reais; não compare nomes com UTMs RD.
     return insightRows.filter((row) => !!row.ad_account_id && allowedAccountIds.has(row.ad_account_id));
   }, [allAccountsSelected, integratedAccountIds, insightRows, selectedAccountIdSet]);
-  const breakdownAttributionByCampaign = useMemo(() => {
-    const accountIds = allAccountsSelected ? integratedAccountIds : selectedAccountIdSet;
-    const result: Record<string, string> = {};
-    for (const campaign of visibleCampaignRows) {
-      if (accountIds.has(campaign.ad_account_id)) {
-        const account = visibleAccounts.find((item) => item.id === campaign.ad_account_id);
-        result[String(campaign.id)] = account?.attribution_window || "account_default";
-      }
-    }
-    for (const row of scopedInsights) {
-      if (row.campaign_id && row.ad_account_id) {
-        result[String(row.campaign_id)] = insightAttributionWindowsByAccount[row.ad_account_id] || "account_default";
-      }
-    }
-    return result;
-  }, [allAccountsSelected, insightAttributionWindowsByAccount, scopedInsights, selectedAccountIdSet, visibleAccounts, visibleCampaignRows, integratedAccountIds]);
-
-  // O perfil de mídia usa os IDs Meta selecionados. Sem seleção, ele mantém
-  // todas as campanhas reais das contas filtradas.
-  const audienceCampaignIds = useMemo(() => {
-    const accountIds = allAccountsSelected ? integratedAccountIds : selectedAccountIdSet;
-    const candidates = visibleCampaignRows.filter((campaign: any) => accountIds.has(campaign.ad_account_id));
-    const insightIds = scopedInsights
-      .filter((row) => !!row.campaign_id && !!row.ad_account_id && accountIds.has(row.ad_account_id))
-      .map((row) => String(row.campaign_id));
-    const ids = (selectedMetaCampaignIds.length
-      ? selectedMetaCampaignIds
-      : candidates.map((campaign: any) => String(campaign.id)))
-      .concat(insightIds)
-      .filter(Boolean);
-    return Array.from(new Set(ids));
-  }, [allAccountsSelected, integratedAccountIds, scopedInsights, selectedAccountIdSet, selectedMetaCampaignIds, visibleCampaignRows]);
-
   const actionScopeAccountIds = allAccountsSelected ? Array.from(integratedAccountIds) : selectedAccountIds;
   const funnelMeta = useMetaTrafficMetrics({
     adAccountIds: actionScopeAccountIds,
@@ -547,7 +512,7 @@ export default function FunnelAnalysis() {
   // válidos no banco. O Dashboard já usa `rowCount` como autoridade para
   // exibir o último snapshot; o Funil segue o mesmo contrato.
   const hasMetaSnapshot = funnelMeta.data.rowCount > 0;
-  const metaLeadsAvailable = hasMetaSnapshot && (funnelMeta.data.metricAvailability.leads?.available ?? false);
+  const metaLeadsAvailable = hasMetaSnapshot;
   const mediaMetrics = useMemo(
     () => {
       // Use somente o adaptador canônico Meta. `insights.leads` é legado e não
@@ -810,24 +775,6 @@ export default function FunnelAnalysis() {
     || (funnelScopeIds.length > 0 && !periodSnapshotReady && !periodDeals.length)
     || (funnelScopeIds.length > 0 && !closedSnapshotReady && !periodClosedDeals.length);
   const rdPeriodError = periodDealsIsError || periodClosedDealsIsError;
-  const rdPeriodErrorMessage = [periodDealsError, periodClosedDealsError]
-    .map((error) => error instanceof Error ? error.message : error ? String(error) : "")
-    .filter(Boolean)
-    .join(" · ");
-  // Um snapshot confirmado permanece visível enquanto o provedor reconcilia.
-  // O cartão só entra em estado pendente quando este recorte nunca produziu
-  // um snapshot salvo.
-  const funnelAvailability = useMemo(() => buildFunnelMetricAvailability({
-    hasMetaSnapshot,
-    metaLoading: funnelMeta.insightsLoading || funnelMeta.actionsLoading,
-    metaUnavailable: !hasMetaSnapshot,
-    metaReason: funnelMeta.data.unavailableReason,
-    hasRDSnapshot: periodDealsFetched && !periodDealsIsError,
-    rdLoading: loadingPeriodDeals || loadingPeriodClosedDeals,
-    rdError: periodDealsIsError || periodClosedDealsIsError,
-    rdReason: rdPeriodErrorMessage,
-    rdSyncing: syncing,
-  }), [funnelMeta.actionsLoading, funnelMeta.data.unavailableReason, funnelMeta.insightsLoading, hasMetaSnapshot, loadingPeriodClosedDeals, loadingPeriodDeals, periodClosedDealsIsError, periodDealsFetched, periodDealsIsError, rdPeriodErrorMessage, syncing]);
   const renderableStages = hasRenderableFunnelStages(operationalStages.length, periodAnalytics.stages.length);
   const lastUpdatedAt = funnelMeta.data.syncedAt ? new Date(funnelMeta.data.syncedAt) : rdLastUpdatedAt;
 
@@ -877,9 +824,9 @@ export default function FunnelAnalysis() {
                     {activeFunnels.length === 0
                       ? "Nenhum funil RD ativo disponível."
                       : !renderableStages
-                        ? "Não há dados disponíveis ainda para o catálogo de etapas do RD."
+                        ? "Sem etapas do RD para exibir."
                     : rdPeriodError
-                      ? (periodAnalytics.totalLeads > 0 ? "Snapshot anterior das negociações RD" : "Não há dados disponíveis ainda")
+                      ? (periodAnalytics.totalLeads > 0 ? "Snapshot anterior das negociações RD" : "—")
                       : "Nenhuma negociação encontrada no histórico sincronizado."}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
@@ -904,16 +851,14 @@ export default function FunnelAnalysis() {
             <div className="mb-3 rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground">
               <span className="font-semibold text-foreground">Escopos separados:</span> campanhas Meta filtram o tráfego pago pelos IDs reais; UTM RD filtra os negócios do CRM pelos valores persistidos. A seleção não cruza nomes entre fontes. {periodAnalytics.totalLeads.toLocaleString("pt-BR")} negociação(ões) carregada(s) no período selecionado.
             </div>
-            {/* Preserve a confirmed sales snapshot when the lead read times out. */}
+            {/* Os KPIs mostram o último snapshot persistido e nunca uma
+                mensagem de carregamento: a revalidação acontece em segundo
+                plano, sem piscar aviso sobre os números. */}
             <FunnelKPIs
               a={periodAnalytics}
               rdLeads={periodAnalytics.totalLeads}
-              rdLeadsLoading={loadingPeriodDeals}
-              rdLeadsError={Boolean(periodDealsError) && periodAnalytics.totalLeads === 0}
               trafficSpend={mediaMetrics.spend}
               metaLeads={mediaMetrics.metaLeads}
-              metaLeadsAvailable={metaLeadsAvailable}
-              metaLeadsLoading={funnelMeta.actionsLoading}
               trafficReason={funnelMeta.data.unavailableReason}
               cpl={mediaMetrics.metaCpl}
               rdCpl={mediaMetrics.rdCpl}
@@ -921,8 +866,6 @@ export default function FunnelAnalysis() {
               roas={mediaMetrics.roas}
               salesConversionRate={mediaMetrics.salesConversionRate}
               previousAvgDaysToConvert={previousAvgDaysToConvert}
-              metaAvailability={funnelAvailability.meta}
-              rdAvailability={funnelAvailability.rd}
             />
           </MotionItem>
 
@@ -964,25 +907,28 @@ export default function FunnelAnalysis() {
           <MotionItem><HelpBlock help={blockHelp.evolution}><FunnelLeadsEvolution a={periodAnalytics} /></HelpBlock></MotionItem>
 
           <MotionItem>
-            <div className="gd-aligned-grid grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-              <HelpBlock help={blockHelp.sources} className="h-auto"><FunnelSourceTable a={periodAnalytics} /></HelpBlock>
-              <HelpBlock help={blockHelp.losses} className="h-auto"><FunnelLostReasons a={periodAnalytics} /></HelpBlock>
+            <HelpBlock help={["Mapa de calor de conversão", "Cruza o dia da semana e a faixa de horário do fechamento para revelar o melhor momento de conversão."]} className="w-full min-w-0">
+              <FunnelConversionHeatmap closedDeals={operationalPeriodClosedDeals as unknown as typeof operationalPeriodDeals} />
+            </HelpBlock>
+          </MotionItem>
+
+          <MotionItem>
+            <HelpBlock help={blockHelp.attribution} className="w-full min-w-0">
+              <FunnelSalesAttribution sales={periodFunnelSales} deals={operationalPeriodFunnelDeals} insights={[...scopedInsights, ...hierarchyRows]} />
+            </HelpBlock>
+          </MotionItem>
+
+          <MotionItem>
+            <div className="gd-aligned-grid grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+              <HelpBlock help={blockHelp.losses}><FunnelLostReasons a={periodAnalytics} /></HelpBlock>
+              <HelpBlock help={blockHelp.states}><FunnelStateMap a={periodAnalytics} /></HelpBlock>
             </div>
           </MotionItem>
 
           <MotionItem>
-            <HelpBlock help={blockHelp.states}><FunnelStateMap a={periodAnalytics} /></HelpBlock>
-          </MotionItem>
-
-          <MotionItem>
-              <FunnelAudienceProfile deals={operationalDeals} periodDeals={operationalPeriodFunnelDeals} periodDealsLoading={loadingPeriodDeals || loadingPeriodClosedDeals} periodDealsUnavailable={!!periodDealsError} campaignIds={audienceCampaignIds} accountIds={allAccountsSelected ? Array.from(integratedAccountIds) : selectedAccountIds} startDate={startDate} endDate={endDate} metaLeads={funnelMeta.data.metricAvailability.leads?.available ? funnelMeta.data.leads : undefined} attributionWindowByCampaign={breakdownAttributionByCampaign} />
-            </MotionItem>
-
-          <MotionItem>
-            <div className="gd-aligned-grid grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-              <HelpBlock help={["Mapa de calor de conversão", "Cruza o dia da semana e a faixa de horário do fechamento para revelar o melhor momento de conversão."]} className="h-auto min-w-0"><FunnelConversionHeatmap closedDeals={operationalPeriodClosedDeals as unknown as typeof operationalPeriodDeals} /></HelpBlock>
-              <HelpBlock help={blockHelp.attribution} className="h-auto min-w-0"><FunnelSalesAttribution sales={periodFunnelSales} deals={operationalPeriodFunnelDeals} insights={[...scopedInsights, ...hierarchyRows]} /></HelpBlock>
-            </div>
+            <HelpBlock help={blockHelp.insights} className="w-full min-w-0">
+              <FunnelAutoInsights a={periodAnalytics} />
+            </HelpBlock>
           </MotionItem>
 
           <MotionItem>

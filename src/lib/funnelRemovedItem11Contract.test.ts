@@ -23,8 +23,8 @@ describe("contrato de remoção do item 11 do funil", () => {
     expect(pageSource).not.toContain("<FunnelOpportunityProfile");
   });
 
-  it("mantém o bloco 10 e deixa o item anterior numerado 9", () => {
-    expect(salesAttributionSource).toContain("10. Vendas e oportunidades por campanha");
-    expect(heatmapSource).toContain("9. Melhor combinação de dia e horário");
+  it("mantém calor no item 5 e vendas no item 6", () => {
+    expect(salesAttributionSource).toContain("6. Vendas e oportunidades por campanha");
+    expect(heatmapSource).toContain("5. Melhor combinação de dia e horário");
   });
 });

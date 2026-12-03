@@ -86,7 +86,8 @@ describe("nenhum bloco pode exibir 'Indisponível'", () => {
     for (const source of [labelSource, availabilitySource]) {
       // A regra pode ser explicada em comentário; o que não pode é o texto
       // voltar a ser exibido ao usuário.
-      expect(stripComments(source)).toContain("Não há dados disponíveis ainda");
+      expect(stripComments(source)).toContain("—");
+      expect(stripComments(source)).not.toContain("Não há dados disponíveis ainda");
       expect(stripComments(source)).not.toContain("Indisponível");
       expect(stripComments(source)).not.toContain("Carregando…");
     }

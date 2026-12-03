@@ -25,4 +25,15 @@ describe("unificação de mídia e vendas no funil", () => {
   it("preserva FunnelMediaOverview para uso futuro ou em outras páginas", () => {
     expect(mediaOverviewSource).toContain("export function FunnelMediaOverview");
   });
+
+  it("mantém calor antes de vendas e perdas/estado na composição", () => {
+    const heatmapIndex = pageSource.indexOf("<FunnelConversionHeatmap");
+    const salesIndex = pageSource.indexOf("<FunnelSalesAttribution");
+    const lossesIndex = pageSource.indexOf("<FunnelLostReasons");
+    const stateIndex = pageSource.indexOf("<FunnelStateMap");
+    expect(heatmapIndex).toBeGreaterThan(-1);
+    expect(salesIndex).toBeGreaterThan(heatmapIndex);
+    expect(lossesIndex).toBeGreaterThan(salesIndex);
+    expect(stateIndex).toBeGreaterThan(salesIndex);
+  });
 });

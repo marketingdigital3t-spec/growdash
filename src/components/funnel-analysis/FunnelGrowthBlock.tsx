@@ -37,7 +37,7 @@ export function FunnelGrowthBlock({ input, className = "" }: Props) {
             </div>
 
             <b className="font-display text-2xl font-black tabular-nums text-foreground sm:text-3xl">
-              {temMeta ? resultado.label : "Não há dados disponíveis ainda"}
+              {temMeta ? resultado.label : "—"}
             </b>
 
             <div className="grid gap-2 sm:grid-cols-2">
@@ -46,7 +46,7 @@ export function FunnelGrowthBlock({ input, className = "" }: Props) {
                   <MousePointerClick className="h-3 w-3 text-primary" /> Leads Meta
                 </span>
                 <b className="font-display mt-0.5 block text-sm font-bold tabular-nums text-foreground">
-                  {temMeta ? fmtInt(metaLeads) : "Não há dados disponíveis ainda"}
+                  {temMeta ? fmtInt(metaLeads) : "—"}
                 </b>
               </div>
               <div className="rounded-lg border border-border/60 bg-muted/30 px-2.5 py-2">
@@ -60,7 +60,7 @@ export function FunnelGrowthBlock({ input, className = "" }: Props) {
             </div>
 
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              {temMeta ? `${fmtInt(metaLeads)} leads Meta → ${fmtInt(resultado.sales)} ${resultado.sales === 1 ? "venda" : "vendas"}` : "A Meta não foi confirmada para este recorte."}
+              {temMeta ? `${fmtInt(metaLeads)} leads Meta → ${fmtInt(resultado.sales)} ${resultado.sales === 1 ? "venda" : "vendas"}` : "Sem snapshot de leads da Meta para este recorte."}
               {temMeta && resultado.leadsPerSale !== null && (
                 <> · {resultado.leadsPerSale.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} leads por venda</>
               )}

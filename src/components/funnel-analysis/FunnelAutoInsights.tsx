@@ -70,7 +70,7 @@ export function FunnelAutoInsights({ a, compact = false }: { a: FunnelAnalytics;
       <CardHeader className={compact ? "pb-2" : undefined}>
         <CardTitle className="text-base flex items-center gap-2">
           <Lightbulb className="h-4 w-4 text-amber-400" />
-          {compact ? "Insights automáticos · Solução" : "7. Insights automáticos"}
+          {compact ? "Insights automáticos · Solução" : "9. Insights automáticos"}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-2">

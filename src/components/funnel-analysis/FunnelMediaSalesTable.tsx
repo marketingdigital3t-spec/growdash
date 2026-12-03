@@ -10,7 +10,7 @@ import {
 } from "@/lib/utmSalesAttribution";
 
 const money = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const empty = "Não há dados disponíveis ainda";
+const empty = "—";
 const rowKey = (attribution: UtmAttributionResult) => `${attribution.campaign}\u0000${attribution.adset}\u0000${attribution.creative}`;
 
 interface LeadDetail {
@@ -144,18 +144,8 @@ export function FunnelMediaSalesTable({ sales, deals, insights }: { sales: Sale[
   }
 
   const tableRows = Array.from(rows.values()).sort((a, b) => b.revenue - a.revenue || b.leads - a.leads);
-  const totalSpend = insights.reduce((total, row) => total + (Number(row.spend) || 0), 0);
-  const totalLeads = insights.reduce((total, row) => total + Math.max(0, Number(row.leads) || 0), 0);
-  const totalSales = tableRows.reduce((total, row) => total + row.sales, 0);
-  const totalRevenue = tableRows.reduce((total, row) => total + row.revenue, 0);
   return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4" aria-label="Resumo de mídia e vendas">
-        <div className="rounded-lg bg-muted/40 p-2"><span className="block text-muted-foreground">Investimento</span><b>{money(totalSpend)}</b></div>
-        <div className="rounded-lg bg-muted/40 p-2"><span className="block text-muted-foreground">Leads</span><b>{totalLeads.toLocaleString("pt-BR")}</b></div>
-        <div className="rounded-lg bg-muted/40 p-2"><span className="block text-muted-foreground">Vendas</span><b>{totalSales.toLocaleString("pt-BR")}</b></div>
-        <div className="rounded-lg bg-muted/40 p-2"><span className="block text-muted-foreground">Receita</span><b>{money(totalRevenue)}</b></div>
-      </div>
+    <div>
       <div className="overflow-x-auto rounded-xl border border-border/50">
       <table className="w-full min-w-[1050px] text-left text-xs">
         <thead className="bg-muted/35 text-[10px] uppercase tracking-wide text-muted-foreground">
@@ -203,7 +193,7 @@ export function FunnelMediaSalesTable({ sales, deals, insights }: { sales: Sale[
                           <p>Fechamento RD: {lead.closedAt ? new Date(lead.closedAt).toLocaleString("pt-BR") : "Não informado"}</p>
                         </div>
                       ))}
-                      {!row.leadDetails.length && <p className="text-muted-foreground">Não há dados disponíveis ainda</p>}
+                      {!row.leadDetails.length && <p className="text-muted-foreground">—</p>}
                     </div>
                   </details>
                 </td>

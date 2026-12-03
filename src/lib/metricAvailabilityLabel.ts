@@ -17,7 +17,7 @@ export interface MetricAvailabilityLabelResult {
  *
  * - refresh em andamento sobre um snapshot válido → "Sincronizando…"
  *   (o snapshot continua visível ao lado, com aviso de desatualização)
- * - sem snapshot algum → "Não há dados disponíveis ainda"
+ * - sem snapshot algum → "—"
  * - snapshot válido (fresh/stale/partial/empty_confirmed) → o número
  *
  * A distinção entre "carregando" e "sincronizando" importa: o primeiro é o
@@ -30,7 +30,7 @@ export function metricAvailabilityLabel(
   { pending = false, reason }: { pending?: boolean; reason?: string | null } = {}
 ): MetricAvailabilityLabelResult {
   if (availability?.state === "loading") {
-    return { status: "carregando", label: "Não há dados disponíveis ainda", isAvailable: false };
+    return { status: "carregando", label: "—", isAvailable: false };
   }
   if (pending) {
     return { status: "sincronizando", label: "Sincronizando…", isAvailable: false };
@@ -38,7 +38,7 @@ export function metricAvailabilityLabel(
   if (!isMetricAvailable(availability)) {
     return {
       status: "sem_dados",
-      label: "Não há dados disponíveis ainda",
+      label: "—",
       isAvailable: false,
     };
   }

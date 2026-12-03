@@ -47,11 +47,6 @@ const expertDashboard = readFileSync(
   fileURLToPath(new URL("./ExpertDashboard.tsx", import.meta.url)),
   "utf8",
 );
-const funnelAudienceProfile = readFileSync(
-  fileURLToPath(new URL("../components/funnel-analysis/FunnelAudienceProfile.tsx", import.meta.url)),
-  "utf8",
-);
-
 describe("frontend theme and responsive contracts", () => {
   it("keeps the campaign card stack measurable on mobile", () => {
     expect(css).toContain(
@@ -91,10 +86,6 @@ describe("frontend theme and responsive contracts", () => {
     expect(css).not.toContain(
       '.brand-shell .growdash-main :is(button, [role="button"], a.gd-button, a.gd-primary-action)',
     );
-    expect(funnelAudienceProfile).toContain("gd-audience-accordion");
-    expect(css).toContain(".gd-audience-accordion");
-    expect(css).toContain("html.dark .brand-shell .gd-audience-accordion");
-    expect(css).toContain("html:not(.dark) .brand-shell .gd-audience-accordion");
   });
 
   it("keeps muted light-theme copy and CRM metrics readable on white surfaces", () => {

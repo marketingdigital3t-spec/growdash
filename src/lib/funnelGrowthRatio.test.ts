@@ -24,7 +24,7 @@ describe("razao leads por venda", () => {
     expect(resultado.totalLeads).toBe(100);
     expect(resultado.rdLeads).toBe(100);
     expect(resultado.leadsPerSale).toBeNull();
-    expect(resultado.label).toContain("Nao ha dados disponiveis ainda");
+    expect(resultado.label).toBe("—");
     expect(resultado.caveat).toContain("snapshot de leads da Meta");
   });
 

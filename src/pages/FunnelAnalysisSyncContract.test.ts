@@ -18,7 +18,8 @@ const badgeSource = readFileSync(
 describe("Análise de Funis — contrato de sincronização sem travamento", () => {
   it("usa o snapshot persistido da Meta como autoridade para exibir os números", () => {
     expect(funnelPageSource).toContain("const hasMetaSnapshot = funnelMeta.data.rowCount > 0;");
-    expect(funnelPageSource).toContain("metaLeadsAvailable = hasMetaSnapshot");
+    expect(funnelPageSource).toContain("const metaLeadsAvailable = hasMetaSnapshot;");
+    expect(funnelPageSource).not.toContain("hasMetaSnapshot && (funnelMeta.data.metricAvailability.leads?.available ?? false)");
     // O snapshot salvo não pode ser descartado quando a cobertura ainda não
     // confirmou o período; o Dashboard já usa o mesmo contrato.
     expect(funnelPageSource).not.toContain("spend: funnelMeta.data.available ? funnelMeta.data.spend : 0");
@@ -42,10 +43,18 @@ describe("Análise de Funis — contrato de sincronização sem travamento", () 
     expect(badgeSource).toContain("formatDistanceToNow");
   });
 
-  it("não substitui um snapshot confirmado por estado de carregamento nos cartões", () => {
-    expect(kpisSource).toContain("metaAvailability");
-    expect(kpisSource).toContain("rdAvailability");
-    // Um snapshot confirmado permanece numérico mesmo durante o refresh.
-    expect(kpisSource).toContain("const metaUsable = metaAvailability ? isMetricAvailable(metaAvailability) : true;");
+  it("nunca troca o número dos KPIs por mensagem de carregamento ou ausência", () => {
+    // A regra do produto: enquanto o provedor revalida em segundo plano, o
+    // último snapshot permanece na tela. O cartão não tem estado de
+    // "pendente" nem de "indisponível" — só o valor, ou travessão quando
+    // o número ainda não existe.
+    expect(kpisSource).not.toContain("metricAvailabilityValueLabel");
+    expect(kpisSource).not.toContain("metaAvailability");
+    expect(kpisSource).not.toContain("rdAvailability");
+    expect(kpisSource).not.toContain("Não há dados disponíveis");
+    expect(kpisSource).not.toContain("Sincronizando…");
+    // O único texto de ausência aceito é o travessão.
+    expect(kpisSource).toContain('custom: cpl == null ? "—"');
+    expect(kpisSource).toContain('custom: cac == null ? "—"');
   });
 });
