@@ -508,12 +508,16 @@ async function queryDealsForLead(admin: AdminClient, lead: MetaLead, scoped: boo
       if (!error && data) candidates.push(...data);
     }
     if (!candidates.length) {
-      const { data: formatted, error: formattedError } = await applyScope(admin.from("rd_deals").select(select))
-        .not("contact_phone", "is", null)
-        .order("lead_created_at", { ascending: false })
-        .limit(2000);
-      if (!formattedError && formatted) {
-        candidates.push(...(formatted || []).filter((deal: RdDeal) => phonesMatch(deal.contact_phone, phone)));
+      // Mesma armadilha do caminho inverso: a varredura de 2.000 linhas de
+      // `rd_deals` custava o mesmo I/O e saturava o mesmo pool de conexões.
+      // O RPC resolve pelo mesmo índice, com a regra de equivalência do app.
+      const { data: matched, error: matchedError } = await admin.rpc("match_rd_deals_by_phone", {
+        p_ad_account_id: scoped && lead.ad_account_id ? lead.ad_account_id : null,
+        p_phone: phone,
+        p_limit: 100,
+      });
+      if (!matchedError && matched) {
+        candidates.push(...(matched as RdDeal[]));
       }
     }
   }
@@ -544,7 +548,10 @@ async function queryLeadsForDeal(admin: AdminClient, deal: RdDeal, scoped: boole
   const candidates: MetaLead[] = [];
   const email = normalizeEmail(deal.contact_email);
   const phone = normalizePhone(deal.contact_phone);
-  const select = "meta_lead_id,ad_account_id,campaign_id,adset_id,ad_id,form_id,campaign_name,adset_name,ad_name,form_name,platform,placement,is_organic,email,phone,full_name,created_time,raw";
+  // A coluna `raw` do lead não é consumida em nenhum caminho desta função:
+  // só o `raw` do negócio entra no patch de campos. Carregar o jsonb bruto
+  // de 2.000 linhas multiplicava o custo da varredura sem uso.
+  const select = "meta_lead_id,ad_account_id,campaign_id,adset_id,ad_id,form_id,campaign_name,adset_name,ad_name,form_name,platform,placement,is_organic,email,phone,full_name,created_time";
   const applyScope = (query: any) => scoped && deal.ad_account_id ? query.eq("ad_account_id", deal.ad_account_id) : query;
   if (deal.meta_lead_id) {
     const { data, error } = await applyScope(admin.from("meta_leads").select(select))
@@ -569,12 +576,25 @@ async function queryLeadsForDeal(admin: AdminClient, deal: RdDeal, scoped: boole
       if (!error && data) candidates.push(...data);
     }
     if (!candidates.length) {
-      const { data: formatted, error: formattedError } = await applyScope(admin.from("meta_leads").select(select))
-        .not("phone", "is", null)
-        .order("created_time", { ascending: false })
-        .limit(2000);
-      if (!formattedError && formatted) {
-        candidates.push(...(formatted || []).filter((lead: MetaLead) => phonesMatch(lead.phone, phone)));
+      // A varredura que existia aqui lia até 2.000 linhas de `meta_leads` (com
+      // o jsonb `raw`) e filtrava em memória, para cada negócio sem
+      // atribuição. Em 5 horas foram 5.284 varreduras e 1.475 s de banco:
+      // o pool de conexões do Postgres saturou e a query `ad_accounts` do
+      // navegador passou a levar 29 s, fazendo o app abortar a lista de
+      // contas e zerar todos os KPIs de mídia.
+      //
+      // O RPC `match_meta_leads_by_phone` aplica a MESMA regra de
+      // equivalência do app (igualdade nacional e, com DDD nos dois lados,
+      // mesmo DDD + mesmos 8 últimos dígitos), mas resolve tudo por índice.
+      // O escopo de conta é opcional porque o fallback antigo buscava em
+      // todas as contas quando a busca restrita não achava o lead.
+      const { data: matched, error: matchedError } = await admin.rpc("match_meta_leads_by_phone", {
+        p_ad_account_id: scoped ? deal.ad_account_id ?? null : null,
+        p_phone: phone,
+        p_limit: 100,
+      });
+      if (!matchedError && matched) {
+        candidates.push(...(matched as MetaLead[]));
       }
     }
   }

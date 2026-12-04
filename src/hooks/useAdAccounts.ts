@@ -10,6 +10,17 @@ function canonicalMetaAccountId(value: unknown) {
   return normalized ? `act_${normalized}` : "";
 }
 
+/**
+ * Prazo da leitura do catálogo de contas. Este catálogo é pequeno (34
+ * linhas), mas a consulta passa pelas políticas de RLS, que chamam funções
+ * de workspace. Sob contenção do pool de conexões essa consulta passou a
+ * levar 29 s no Postgres. O prazo maior dá folga para a latência
+ * esporadicamente observada sem transformar a tela em espera infinita; o
+ * fallback para o último catálogo válido impede que o prazo estourado
+ * vire escopo vazio.
+ */
+const AD_ACCOUNTS_TIMEOUT_MS = 10_000;
+
 /** Consolidates legacy rows that represent the same Meta account. */
 export function dedupeMetaAccounts<T extends { account_id?: string | null; connection_status?: string | null; created_at?: string | null }>(accounts: T[]) {
   const byAccount = new Map<string, T>();
@@ -63,26 +74,37 @@ export function useAdAccounts(includeDisconnected = false) {
     staleTime: 2 * 60_000,
     placeholderData: cachedAccounts,
     queryFn: async () => {
-      const { data, error } = await withRequestTimeout(supabase
-        .from("ad_accounts")
-        .select("id, account_id, name, created_at, daily_budget, remaining_balance, target_cpl, min_spend_threshold, connection_status, last_sync_error, last_sync_error_code, last_sync_attempt_at, last_sync_success_at, workspace_id, business_unit_id, timezone_name, timezone_offset_hours_utc, attribution_window, oauth_health_status, oauth_checked_at, oauth_permissions, token_issued_at, token_expires_at, token_refreshed_at, token_refresh_source, metadata")
-        .order("created_at", { ascending: false }), 2_500);
-      if (!error) {
-        const normalized = dedupeMetaAccounts((data ?? []).filter((account) => !isProfileDisconnected(account)));
+      // A lista de contas é o escopo de TODOS os módulos de mídia. Se esta
+      // consulta falha ou estoura o prazo, a tela não pode receber uma lista
+      // vazia: um escopo vazio desliga as consultas de Insights e zera os
+      // KPIs de investimento, leads e conversões, mesmo com o snapshot do
+      // dia gravado no banco. O último catálogo válido é a resposta correta
+      // nesse caso; a próxima atualização o substitui.
+      try {
+        const { data, error } = await withRequestTimeout(supabase
+          .from("ad_accounts")
+          .select("id, account_id, name, created_at, daily_budget, remaining_balance, target_cpl, min_spend_threshold, connection_status, last_sync_error, last_sync_error_code, last_sync_attempt_at, last_sync_success_at, workspace_id, business_unit_id, timezone_name, timezone_offset_hours_utc, attribution_window, oauth_health_status, oauth_checked_at, oauth_permissions, token_issued_at, token_expires_at, token_refreshed_at, token_refresh_source, metadata")
+          .order("created_at", { ascending: false }), AD_ACCOUNTS_TIMEOUT_MS);
+        if (!error) {
+          const normalized = dedupeMetaAccounts((data ?? []).filter((account) => !isProfileDisconnected(account)));
+          const result = includeDisconnected ? normalized : normalized.filter(isActiveMetaAccount);
+          writeLocalCache(cacheKey, result ?? []);
+          return result;
+        }
+        if (!/workspace_id|business_unit_id|schema cache/i.test(error.message)) throw error;
+        const legacy = await withRequestTimeout(supabase
+          .from("ad_accounts")
+          .select("id, account_id, name, created_at, daily_budget, remaining_balance, target_cpl, min_spend_threshold, connection_status, last_sync_error, last_sync_error_code, last_sync_attempt_at, last_sync_success_at, token_issued_at, token_expires_at, token_refreshed_at, token_refresh_source, metadata")
+          .order("created_at", { ascending: false }), AD_ACCOUNTS_TIMEOUT_MS);
+        if (legacy.error) throw legacy.error;
+        const normalized = dedupeMetaAccounts((legacy.data ?? []).filter((account) => !isProfileDisconnected(account)).map((account) => ({ ...account, workspace_id: null, business_unit_id: "legacy-infoproduto", timezone_name: "America/Sao_Paulo", timezone_offset_hours_utc: -3, attribution_window: "account_default", oauth_health_status: "unchecked", oauth_checked_at: null, oauth_permissions: [] })));
         const result = includeDisconnected ? normalized : normalized.filter(isActiveMetaAccount);
-        writeLocalCache(cacheKey, result ?? []);
+        writeLocalCache(cacheKey, result);
         return result;
+      } catch (error) {
+        if (cachedAccounts?.length) return cachedAccounts;
+        throw error;
       }
-      if (!/workspace_id|business_unit_id|schema cache/i.test(error.message)) throw error;
-      const legacy = await withRequestTimeout(supabase
-        .from("ad_accounts")
-        .select("id, account_id, name, created_at, daily_budget, remaining_balance, target_cpl, min_spend_threshold, connection_status, last_sync_error, last_sync_error_code, last_sync_attempt_at, last_sync_success_at, token_issued_at, token_expires_at, token_refreshed_at, token_refresh_source, metadata")
-        .order("created_at", { ascending: false }), 2_500);
-      if (legacy.error) throw legacy.error;
-      const normalized = dedupeMetaAccounts((legacy.data ?? []).filter((account) => !isProfileDisconnected(account)).map((account) => ({ ...account, workspace_id: null, business_unit_id: "legacy-infoproduto", timezone_name: "America/Sao_Paulo", timezone_offset_hours_utc: -3, attribution_window: "account_default", oauth_health_status: "unchecked", oauth_checked_at: null, oauth_permissions: [] })));
-      const result = includeDisconnected ? normalized : normalized.filter(isActiveMetaAccount);
-      writeLocalCache(cacheKey, result);
-      return result;
     },
   });
 }
